@@ -11,6 +11,7 @@ pub mod config;
 pub mod control;
 pub mod dns;
 pub mod engine;
+pub mod demo_exit;
 pub mod exit;
 pub mod exitfind;
 pub mod filter;

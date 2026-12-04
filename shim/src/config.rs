@@ -54,6 +54,9 @@ pub struct ShimConfig {
     /// default; the host tests disable it (no clearnet to forward).
     #[serde(default = "default_true")]
     pub forward_clearnet: bool,
+    /// No-payment controlled demo; absent means disabled.
+    #[serde(default)]
+    pub demo_exit: Option<crate::demo_exit::Config>,
     /// Relax node timers for mobile to cut CPU/radio wakeups: maintenance tick
     /// 1→5s, link heartbeat 10→20s, link-dead 30→60s. Heartbeat stays under
     /// the ~30s aggressive-NAT UDP timeout so mappings don't expire. On by
@@ -319,7 +322,9 @@ pub fn derive_identity(nsec: &str) -> Result<IdentityInfo, String> {
 
 impl ShimConfig {
     pub fn from_json(json: &str) -> Result<Self, String> {
-        serde_json::from_str(json).map_err(|e| format!("config parse: {e}"))
+        let config: Self = serde_json::from_str(json).map_err(|e| format!("config parse: {e}"))?;
+        if let Some(demo) = &config.demo_exit { demo.validate()?; }
+        Ok(config)
     }
 
     /// Build the in-memory `fips::Config` the same way `fips.yaml` would:

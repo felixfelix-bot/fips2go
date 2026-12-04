@@ -726,6 +726,12 @@ object ConfigStore {
             )
         }
 
+        // Debug-only, app-private opt-in. No file means no exit service.
+        // Invalid JSON fails configuration rather than silently opening access.
+        if ((context.applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE) != 0) {
+            val demo = java.io.File(context.filesDir, "demo-exit.json")
+            if (demo.exists()) config.put("demo_exit", JSONObject(demo.readText()))
+        }
         return config.toString()
     }
 }

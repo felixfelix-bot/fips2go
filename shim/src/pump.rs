@@ -144,6 +144,7 @@ pub struct PumpConfig {
     pub outbound_tx: tokio::sync::mpsc::Sender<Vec<u8>>,
     /// mesh → app (fed by the node).
     pub inbound_rx: Receiver<Vec<u8>>,
+    pub demo_exit: Option<crate::demo_exit::DemoExit>,
     /// Replies to the shim's own in-process mesh flows ([`crate::meshhttp`]),
     /// taken out before the firewall and the TUN.
     pub divert: Arc<crate::meshhttp::Divert>,
@@ -176,6 +177,7 @@ impl Pump {
             processor,
             outbound_tx,
             inbound_rx,
+            demo_exit,
             divert,
             filter,
             dns_addr,
@@ -228,6 +230,9 @@ impl Pump {
                                 // settings: only replies to flows an app
                                 // opened through the selected exit get in,
                                 // never a connection the exit starts.
+                                if demo_exit.as_ref().is_some_and(|demo| demo.claim(&pkt)) {
+                                    continue;
+                                }
                                 match exit.inbound(&pkt) {
                                     crate::exit::Inbound::NotTunnel => {}
                                     crate::exit::Inbound::Deliver(reply) => {

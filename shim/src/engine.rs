@@ -505,12 +505,19 @@ fn start_inner(
         None
     };
 
+    let demo_exit = shim_config.demo_exit.clone().map(|config| {
+        crate::demo_exit::DemoExit::spawn(config, address.parse().expect("own IPv6"), outbound_tx.clone(), engine_protect.clone(), running.clone())
+    }).transpose().map_err(|e| {
+        abort_start(stop_tx_slot.take(), &running, forwarder.take(), node_slot.take(), owned_fd);
+        format!("spawn demo exit: {e}")
+    })?;
     let pump = Pump::spawn(PumpConfig {
         tun_fd: owned_fd,
         running: running.clone(),
         processor,
         outbound_tx,
         inbound_rx,
+        demo_exit,
         divert,
         filter,
         dns_addr: DNS_SENTINEL,
