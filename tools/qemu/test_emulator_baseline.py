@@ -58,7 +58,9 @@ class TestRunnerRefusals(unittest.TestCase):
         if not (Path(sdk) / "emulator" / "emulator").exists():
             self.skipTest(f"no Android SDK at {sdk}")
         result = run(["run"], ANDROID_SDK_ROOT=sdk)
-        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual(result.returncode, 3,
+                         "a host that cannot run the guest must exit 3, not a "
+                         "generic failure\n" + result.stdout + result.stderr)
         self.assertIn("no /dev/kvm", result.stderr)
 
     def test_it_refuses_an_unknown_subcommand(self) -> None:

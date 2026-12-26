@@ -144,5 +144,54 @@ class TestBaseline(BaselineCase):
             set(), "the checker imports something beyond reading and parsing")
 
 
+class TestFalseOkGuards(BaselineCase):
+    """A check that passes on a drifted tree is worse than no check.
+
+    Each of these is a way the checker could report OK while the tree it is
+    meant to guard has actually changed.
+    """
+
+    def test_an_abi_added_to_rust_toolchain_only_is_drift(self) -> None:
+        """An unknown target must not be silently dropped from the ABI list.
+
+        `abis_from` maps rust-toolchain targets through TARGET_TO_ABI; a
+        target absent from that mapping was filtered out, so adding an ABI to
+        rust-toolchain.toml alone left the computed list equal to the
+        baseline and the check passed.
+        """
+        self.edit("rust-toolchain.toml", '    "x86_64-linux-android",',
+                  '    "x86_64-linux-android",\n    "i686-linux-android",')
+        result = self.run_checker()
+        self.assertEqual(result.returncode, 1,
+                         "a target added to rust-toolchain.toml alone was not drift\n"
+                         + result.stdout + result.stderr)
+        self.assertIn("rust-toolchain.toml", result.stdout)
+
+    def test_an_unknown_target_in_rust_toolchain_is_not_ignored(self) -> None:
+        """Even a target with no ABI mapping must show up as a difference."""
+        self.edit("rust-toolchain.toml", '    "aarch64-linux-android",',
+                  '    "riscv64-linux-android",')
+        result = self.run_checker()
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+
+    def test_the_ndk_check_is_driven_by_the_baseline(self) -> None:
+        """The NDK check must read the baseline, not hardcode r27c.
+
+        A hardcoded 'r27c' would report drift forever after a baseline
+        refresh to another NDK, instead of comparing against it.
+        """
+        source = CHECKER.read_text(encoding="utf-8")
+        # The value compared against must come from the baseline, so the
+        # literal must not appear as the expected side of the comparison.
+        self.assertNotIn('"r27c" if "android-ndk-r27c"', source,
+                         "the NDK expectation is hardcoded rather than read "
+                         "from the baseline")
+        # And a tree that names a different NDK must be drift.
+        self.edit("android-env.sh", "android-ndk-r27c", "android-ndk-r28c")
+        result = self.run_checker()
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn("NDK", result.stdout)
+
+
 if __name__ == "__main__":
     unittest.main()

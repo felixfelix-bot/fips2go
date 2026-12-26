@@ -80,7 +80,12 @@ def abis_from(root: Path, rel: str) -> list[str]:
             return []
         return sorted(a.strip().strip('"') for a in match.group("abis").split(",") if a.strip())
     if rel == "rust-toolchain.toml":
-        return sorted(TARGET_TO_ABI[t] for t in pattern.findall(text) if t in TARGET_TO_ABI)
+        # A target with no ABI mapping must NOT be dropped: dropping it made
+        # "an ABI added to rust-toolchain.toml alone" invisible to the check.
+        # An unmapped target is kept under its own name, which cannot equal a
+        # baseline ABI, so it surfaces as drift instead of vanishing.
+        return sorted(TARGET_TO_ABI[t] if t in TARGET_TO_ABI else t
+                      for t in pattern.findall(text))
     return sorted({match.group("abi") for match in pattern.finditer(text)})
 
 
@@ -150,9 +155,14 @@ def check(root: Path, baseline: dict) -> list[Drift]:
            match.group(1) if match else None)
 
     # --- the NDK the cross-builders name ---------------------------------
+    # Derived from the baseline: the file must name the NDK the baseline
+    # pins. A hardcoded "r27c" would compare the baseline to itself and
+    # report drift forever after a refresh to another NDK.
     ndk = read(root, "android-env.sh")
-    expect("android-env.sh NDK", baseline["android"]["ndk"],
-           "r27c" if "android-ndk-r27c" in ndk else None)
+    expected_ndk = baseline["android"]["ndk"]
+    found = re.search(r"android-ndk-(r[0-9]+[a-z]?)", ndk)
+    expect("android-env.sh NDK", expected_ndk,
+           found.group(1) if found else None)
 
     return drifts
 

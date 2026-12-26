@@ -34,16 +34,21 @@ BOOT_TIMEOUT=${QEMU_BOOT_TIMEOUT:-900}
 
 log() { printf '%s %s\n' "$(date -u +%H:%M:%S)" "$*"; }
 die() { printf 'FAIL %s\n' "$*" >&2; exit 1; }
+# A host that cannot run the guest at all is a distinct outcome from a run
+# that started and failed, so it gets its own exit code (3) — the one the
+# header above promises. A caller can then tell "wrong host" from "the app
+# did not come up".
+refuse() { printf 'REFUSE %s\n' "$*" >&2; exit 3; }
 
 preflight() {
-    [ -x "$EMULATOR" ] || die "no emulator at $EMULATOR (set ANDROID_SDK_ROOT)"
-    [ -x "$ADB" ] || die "no adb at $ADB"
+    [ -x "$EMULATOR" ] || refuse "no emulator at $EMULATOR (set ANDROID_SDK_ROOT)"
+    [ -x "$ADB" ] || refuse "no adb at $ADB"
     if [ ! -e /dev/kvm ]; then
-        die "no /dev/kvm on $(hostname): the Android x86_64 guest cannot run \
+        refuse "no /dev/kvm on $(hostname): the Android x86_64 guest cannot run \
 accelerated here. Run this on a KVM host (see docs/android-qemu-baseline.md). \
 A software-emulated boot takes hours and is not evidence."
     fi
-    [ -r /dev/kvm ] || die "/dev/kvm is not readable by $(id -un); add the user to the kvm group"
+    [ -r /dev/kvm ] || refuse "/dev/kvm is not readable by $(id -un); add the user to the kvm group"
     log "host=$(hostname) kvm=$(stat -c '%A %U %G' /dev/kvm)"
 }
 
