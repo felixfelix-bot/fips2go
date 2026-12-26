@@ -17,6 +17,10 @@ target/
 *.tar.gz
 /dist/
 
+# Python bytecode from the tools/ checks (never committed)
+__pycache__/
+*.pyc
+
 # Zapstore publishing scratch. .env holds SIGN_WITH — a bunker:// URI with a
 # live secret token — and signing-crt_*.txt is an exported signing certificate.
 # Neither belongs in the repo; the first would leak a credential.
