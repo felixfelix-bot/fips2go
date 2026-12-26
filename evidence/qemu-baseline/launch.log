@@ -1,0 +1,7 @@
+Starting: Intent { cmp=org.fips.android/.MainActivity }
+Status: ok
+LaunchState: COLD
+Activity: org.fips.android/.MainActivity
+TotalTime: 4476
+WaitTime: 4540
+Complete

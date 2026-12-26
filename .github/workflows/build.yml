@@ -77,6 +77,23 @@ jobs:
           [ "$from_script" = "$from_gradle" ] || {
             echo "::error::ABI list differs between build-native.sh and debug abiFilters"; exit 1; }
 
+      # The pinned baseline as data (tools/baseline/): every pinned git rev,
+      # the toolchain, the ABI list and the app identity, checked against the
+      # tree with a script that has tests. It restates the shell guards above
+      # and adds the ones they do not cover (fips-exit*/pubdom-* pins, the app
+      # identity, the NDK), and it can be run on a workstation before a build.
+      - name: Pinned baseline drift check and its unit tests
+        run: |
+          set -euo pipefail
+          python3 -I tools/baseline/check_baseline.py
+          python3 -I -m unittest discover -s tools/baseline -v
+
+      # The QEMU lane's tests. The happy path needs /dev/kvm and a booted AVD
+      # (docs/android-qemu-baseline.md); here only its refusals and the
+      # invariants it asserts on its own source are exercised.
+      - name: QEMU baseline lane unit tests
+        run: python3 -I -m unittest discover -s tools/qemu -v
+
       # Host-only system deps. The Android cross-builds need none of this;
       # these are pulled in by fips's Linux-desktop dependencies when the shim
       # is built for the host: libclang for bindgen (rustables), and dbus for

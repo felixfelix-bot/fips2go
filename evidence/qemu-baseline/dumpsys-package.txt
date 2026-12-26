@@ -1,0 +1,199 @@
+Activity Resolver Table:
+  Non-Data Actions:
+      android.intent.action.MAIN:
+        7c4ff42 org.fips.android/.MainActivity filter 3b2fb53
+          Action: "android.intent.action.MAIN"
+          Category: "android.intent.category.LAUNCHER"
+
+Receiver Resolver Table:
+  Non-Data Actions:
+      androidx.profileinstaller.action.SAVE_PROFILE:
+        fa7c90 org.fips.android/androidx.profileinstaller.ProfileInstallReceiver filter de7f9af
+          Action: "androidx.profileinstaller.action.SAVE_PROFILE"
+      androidx.profileinstaller.action.INSTALL_PROFILE:
+        fa7c90 org.fips.android/androidx.profileinstaller.ProfileInstallReceiver filter 3fb1989
+          Action: "androidx.profileinstaller.action.INSTALL_PROFILE"
+      androidx.profileinstaller.action.SKIP_FILE:
+        fa7c90 org.fips.android/androidx.profileinstaller.ProfileInstallReceiver filter ca7cd8e
+          Action: "androidx.profileinstaller.action.SKIP_FILE"
+      androidx.profileinstaller.action.BENCHMARK_OPERATION:
+        fa7c90 org.fips.android/androidx.profileinstaller.ProfileInstallReceiver filter 632d1bc
+          Action: "androidx.profileinstaller.action.BENCHMARK_OPERATION"
+
+Service Resolver Table:
+  Non-Data Actions:
+      android.net.VpnService:
+        2f2c545 org.fips.android/.FipsVpnService filter 1d7349a permission android.permission.BIND_VPN_SERVICE
+          Action: "android.net.VpnService"
+
+Domain verification status:
+
+Permissions:
+  Permission [org.fips.android.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION] (276185d):
+    sourcePackage=org.fips.android
+    uid=10192 gids=[] type=0 prot=signature
+    perm=PermissionInfo{95d10bd org.fips.android.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION}
+    flags=0x0
+
+Registered ContentProviders:
+  org.fips.android/androidx.core.content.FileProvider:
+    Provider{6e7e6b2 org.fips.android/androidx.core.content.FileProvider}
+  org.fips.android/.ApkProvider:
+    Provider{8b3a603 org.fips.android/.ApkProvider}
+  org.fips.android/androidx.startup.InitializationProvider:
+    Provider{a64c980 org.fips.android/androidx.startup.InitializationProvider}
+
+ContentProvider Authorities:
+  [org.fips.android.fileprovider]:
+    Provider{6e7e6b2 org.fips.android/androidx.core.content.FileProvider}
+      applicationInfo=ApplicationInfo{ca2e5d2 org.fips.android}
+  [org.fips.android.apk]:
+    Provider{8b3a603 org.fips.android/.ApkProvider}
+      applicationInfo=ApplicationInfo{5ce06a3 org.fips.android}
+  [org.fips.android.androidx-startup]:
+    Provider{a64c980 org.fips.android/androidx.startup.InitializationProvider}
+      applicationInfo=ApplicationInfo{3d0ada0 org.fips.android}
+
+Key Set Manager:
+  [org.fips.android]
+      Signing KeySets: 56
+
+Packages:
+  Package [org.fips.android] (cfdac):
+    appId=10192
+    pkg=Package{9da9a75 org.fips.android}
+    codePath=/data/app/~~rApRRKkgzaxecn9uYYI_mg==/org.fips.android-ZeCztvfDaBIB_LWoOKaX_Q==
+    resourcePath=/data/app/~~rApRRKkgzaxecn9uYYI_mg==/org.fips.android-ZeCztvfDaBIB_LWoOKaX_Q==
+    legacyNativeLibraryDir=/data/app/~~rApRRKkgzaxecn9uYYI_mg==/org.fips.android-ZeCztvfDaBIB_LWoOKaX_Q==/lib
+    extractNativeLibs=false
+    primaryCpuAbi=x86_64
+    secondaryCpuAbi=null
+    cpuAbiOverride=null
+    versionCode=48 minSdk=26 targetSdk=34
+    minExtensionVersions=[]
+    versionName=0.22.0
+    usesNonSdkApi=false
+    splits=[base]
+    apkSigningVersion=2
+    flags=[ DEBUGGABLE HAS_CODE ALLOW_CLEAR_USER_DATA ]
+    privateFlags=[ PRIVATE_FLAG_ACTIVITIES_RESIZE_MODE_RESIZEABLE_VIA_SDK_VERSION ALLOW_AUDIO_PLAYBACK_CAPTURE PRIVATE_FLAG_ALLOW_NATIVE_HEAP_POINTER_TAGGING ]
+    forceQueryable=false
+    queriesIntents=[Intent { act=android.intent.action.MAIN cat=[android.intent.category.LAUNCHER] }, Intent { act=android.intent.action.VIEW cat=[android.intent.category.BROWSABLE] dat=nostrsigner:/... }]
+    dataDir=/data/user/0/org.fips.android
+    supportsScreens=[small, medium, large, xlarge, resizeable, anyDensity]
+    timeStamp=2026-12-26 16:22:03
+    lastUpdateTime=2026-12-26 16:22:03
+    installerPackageName=null
+    installerPackageUid=-1
+    initiatingPackageName=com.android.shell
+    originatingPackageName=null
+    packageSource=1
+    appMetadataFilePath=null
+    signatures=PackageSignatures{2e7eaf0 version:2, signatures:[9d7869c3], past signatures:[]}
+    installPermissionsFixed=true
+    pkgFlags=[ DEBUGGABLE HAS_CODE ALLOW_CLEAR_USER_DATA ]
+    privatePkgFlags=[ PRIVATE_FLAG_ACTIVITIES_RESIZE_MODE_RESIZEABLE_VIA_SDK_VERSION ALLOW_AUDIO_PLAYBACK_CAPTURE PRIVATE_FLAG_ALLOW_NATIVE_HEAP_POINTER_TAGGING ]
+    apexModuleName=null
+    declared permissions:
+      org.fips.android.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION: prot=signature
+    requested permissions:
+      android.permission.INTERNET
+      android.permission.ACCESS_NETWORK_STATE
+      android.permission.CHANGE_WIFI_MULTICAST_STATE
+      android.permission.CHANGE_NETWORK_STATE
+      android.permission.ACCESS_WIFI_STATE
+      android.permission.CHANGE_WIFI_STATE
+      android.permission.ACCESS_FINE_LOCATION
+      android.permission.FOREGROUND_SERVICE_LOCATION
+      android.permission.BLUETOOTH_SCAN
+      android.permission.BLUETOOTH_ADVERTISE
+      android.permission.BLUETOOTH_CONNECT
+      android.permission.FOREGROUND_SERVICE
+      android.permission.WAKE_LOCK
+      android.permission.FOREGROUND_SERVICE_SPECIAL_USE
+      android.permission.POST_NOTIFICATIONS
+      android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS
+      android.permission.REQUEST_INSTALL_PACKAGES
+      org.fips.android.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION
+      android.permission.ACCESS_COARSE_LOCATION
+    install permissions:
+      org.fips.android.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION: granted=true
+      android.permission.CHANGE_NETWORK_STATE: granted=true
+      android.permission.FOREGROUND_SERVICE: granted=true
+      android.permission.FOREGROUND_SERVICE_SPECIAL_USE: granted=true
+      android.permission.FOREGROUND_SERVICE_LOCATION: granted=true
+      android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS: granted=true
+      android.permission.CHANGE_WIFI_MULTICAST_STATE: granted=true
+      android.permission.INTERNET: granted=true
+      android.permission.CHANGE_WIFI_STATE: granted=true
+      android.permission.ACCESS_NETWORK_STATE: granted=true
+      android.permission.ACCESS_WIFI_STATE: granted=true
+      android.permission.REQUEST_INSTALL_PACKAGES: granted=false
+      android.permission.WAKE_LOCK: granted=true
+    User 0: ceDataInode=311926 installed=true hidden=false suspended=false distractionFlags=0 stopped=false notLaunched=false enabled=0 instant=false virtual=false
+      installReason=0
+      firstInstallTime=2026-12-26 16:20:52
+      uninstallReason=0
+      overlay paths:
+        /product/overlay/EmulationPixel5/EmulationPixel5Overlay.apk
+        /product/overlay/NavigationBarModeGestural/NavigationBarModeGesturalOverlay.apk
+        /data/resource-cache/com.android.systemui-neutral-ywgH.frro
+        /data/resource-cache/com.android.systemui-accent-koXZ.frro
+        /data/resource-cache/com.android.systemui-dynamic-lW0G.frro
+      legacy overlay paths:
+        /product/overlay/EmulationPixel5/EmulationPixel5Overlay.apk
+        /product/overlay/NavigationBarModeGestural/NavigationBarModeGesturalOverlay.apk
+      gids=[3003]
+      runtime permissions:
+        android.permission.POST_NOTIFICATIONS: granted=false, flags=[ USER_SENSITIVE_WHEN_GRANTED|USER_SENSITIVE_WHEN_DENIED]
+        android.permission.ACCESS_FINE_LOCATION: granted=false, flags=[ USER_SENSITIVE_WHEN_GRANTED|USER_SENSITIVE_WHEN_DENIED]
+        android.permission.BLUETOOTH_CONNECT: granted=false, flags=[ USER_SENSITIVE_WHEN_GRANTED|USER_SENSITIVE_WHEN_DENIED]
+        android.permission.ACCESS_COARSE_LOCATION: granted=false, flags=[ REVOKE_WHEN_REQUESTED|USER_SENSITIVE_WHEN_GRANTED|USER_SENSITIVE_WHEN_DENIED]
+        android.permission.BLUETOOTH_ADVERTISE: granted=false, flags=[ USER_SENSITIVE_WHEN_GRANTED|USER_SENSITIVE_WHEN_DENIED]
+        android.permission.BLUETOOTH_SCAN: granted=false, flags=[ USER_SENSITIVE_WHEN_GRANTED|USER_SENSITIVE_WHEN_DENIED]
+      enabledComponents:
+        androidx.appcompat.app.AppLocalesMetadataHolderService
+
+Queries:
+  system apps queryable: false
+  queries via forceQueryable:
+  queries via package name:
+  queries via component:
+    com.google.android.settings.intelligence:
+      org.fips.android
+    org.fips.android:
+      com.google.android.documentsui
+      com.google.android.projection.gearhead
+      com.google.android.dialer
+      com.google.android.apps.messaging
+      com.google.android.googlequicksearchbox
+      com.google.android.youtube
+      com.google.android.inputmethod.latin
+      com.google.android.apps.photos
+      com.android.camera2
+      com.google.android.gm
+      com.google.android.calendar
+      com.android.chrome
+      com.google.android.deskclock
+      com.google.android.apps.docs
+      com.google.android.contacts
+      com.google.android.apps.maps
+      com.google.android.apps.youtube.music
+      com.google.android.cellbroadcastreceiver
+  queryable via interaction:
+    User 0:
+      [com.android.keychain,com.android.location.fused,com.android.emulator.multidisplay,android,com.android.dynsystem,com.android.wallpaperbackup,com.android.inputdevices,com.android.providers.settings,com.android.server.telecom,com.android.settings,com.android.localtransport]:
+        org.fips.android
+      [com.google.android.gms,com.google.android.gsf]:
+        org.fips.android
+  queryable via uses-library:
+
+Dexopt state:
+  [org.fips.android]
+    path: /data/app/~~rApRRKkgzaxecn9uYYI_mg==/org.fips.android-ZeCztvfDaBIB_LWoOKaX_Q==/base.apk
+      x86_64: [status=run-from-apk] [reason=unknown] [primary-abi]
+        [location is error]
+
+Compiler stats:
+  [org.fips.android]
+    (No recorded stats)
