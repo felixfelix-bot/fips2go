@@ -1,0 +1,62 @@
+RED — review round 3, before the fix to dockerfile_revs()
+HEAD: 691b0603d0aca022487838140a58a3525f346b10
+command: python3 -I -m pytest tools/baseline -q -k 'DockerfileRevs'
+pytest exit: 1
+
+.FF                                                                      [100%]
+=================================== FAILURES ===================================
+__ TestDockerfileRevs.test_a_lowercase_variable_name_is_a_different_variable ___
+
+self = <test_check_baseline.TestDockerfileRevs testMethod=test_a_lowercase_variable_name_is_a_different_variable>
+
+    def test_a_lowercase_variable_name_is_a_different_variable(self) -> None:
+        """`arg fips_rev=` is not `ARG FIPS_REV=`.
+    
+        The case-insensitive flag covered the whole pattern, so it folded the
+        variable name too and a lowercase `fips_rev` at any value was read as
+        the pin and reported as drift. Only the instruction keyword is
+        case-insensitive.
+        """
+        path = self.tmp / "exit-node" / "Dockerfile"
+        path.write_text(
+            path.read_text(encoding="utf-8").rstrip("\n")
+            + "\narg fips_rev=deadbeef\n",
+            encoding="utf-8")
+        result = self.run_checker()
+>       self.assertEqual(result.returncode, 0,
+                         "a lowercase `fips_rev` was read as FIPS_REV\n"
+                         + result.stdout + result.stderr)
+E       AssertionError: 1 != 0 : a lowercase `fips_rev` was read as FIPS_REV
+E       DRIFT exit-node/Dockerfile FIPS_REV: expected 'eb6b53963a7584ea4341eef70c0c5fcef9ba7a71' got ['eb6b53963a7584ea4341eef70c0c5fcef9ba7a71', 'deadbeef']
+E       baseline check FAILED: 1 drift(s)
+
+tools/baseline/test_check_baseline.py:567: AssertionError
+____ TestDockerfileRevs.test_a_substituted_fips_rev_in_a_later_arg_is_drift ____
+
+self = <test_check_baseline.TestDockerfileRevs testMethod=test_a_substituted_fips_rev_in_a_later_arg_is_drift>
+
+    def test_a_substituted_fips_rev_in_a_later_arg_is_drift(self) -> None:
+        """The last declaration of FIPS_REV is the default the image builds.
+    
+        `ARG FIPS_REV=$DRIFT` appends no literal sha, so a checker that skips
+        every `$`-prefixed value kept only the earlier pinned ARG and exited
+        0 while the image built whatever `DRIFT` held.
+        """
+        path = self.tmp / "exit-node" / "Dockerfile"
+        path.write_text(
+            path.read_text(encoding="utf-8").rstrip("\n")
+            + "\nARG DRIFT=1111111111111111111111111111111111111111\n"
+              "ARG FIPS_REV=$DRIFT\n",
+            encoding="utf-8")
+        result = self.run_checker()
+>       self.assertEqual(result.returncode, 1,
+                         "a substituted FIPS_REV in a later ARG was not drift\n"
+                         + result.stdout + result.stderr)
+E       AssertionError: 0 != 1 : a substituted FIPS_REV in a later ARG was not drift
+E       baseline OK: fips2go v0.22.0 @ fr34aky/fips2go 04063a52eb55ea46c54a1687d0e79afd684597ca (9 pins, 3 ABIs)
+
+tools/baseline/test_check_baseline.py:528: AssertionError
+=========================== short test summary info ============================
+FAILED tools/baseline/test_check_baseline.py::TestDockerfileRevs::test_a_lowercase_variable_name_is_a_different_variable
+FAILED tools/baseline/test_check_baseline.py::TestDockerfileRevs::test_a_substituted_fips_rev_in_a_later_arg_is_drift
+2 failed, 1 passed, 28 deselected in 0.28s

@@ -503,5 +503,72 @@ class TestDependencyParsingHoles(BaselineCase):
         self.assertIn("shim/Cargo.toml:fips ref", result.stdout)
 
 
+class TestDockerfileRevs(BaselineCase):
+    """The `FIPS_REV` reader: pass-throughs, substitutions and letter case.
+
+    Dockerfile *instructions* are case-insensitive but a variable NAME is
+    not, and a value that substitutes another variable is a value the image
+    builds — so only a self-referential pass-through may be skipped.
+    """
+
+    def test_a_substituted_fips_rev_in_a_later_arg_is_drift(self) -> None:
+        """The last declaration of FIPS_REV is the default the image builds.
+
+        `ARG FIPS_REV=$DRIFT` appends no literal sha, so a checker that skips
+        every `$`-prefixed value kept only the earlier pinned ARG and exited
+        0 while the image built whatever `DRIFT` held.
+        """
+        path = self.tmp / "exit-node" / "Dockerfile"
+        path.write_text(
+            path.read_text(encoding="utf-8").rstrip("\n")
+            + "\nARG DRIFT=1111111111111111111111111111111111111111\n"
+              "ARG FIPS_REV=$DRIFT\n",
+            encoding="utf-8")
+        result = self.run_checker()
+        self.assertEqual(result.returncode, 1,
+                         "a substituted FIPS_REV in a later ARG was not drift\n"
+                         + result.stdout + result.stderr)
+        self.assertIn("DRIFT exit-node/Dockerfile FIPS_REV", result.stdout)
+        self.assertIn("$DRIFT", result.stdout)
+
+    def test_a_lone_pass_through_of_the_same_variable_is_not_drift(self) -> None:
+        """A self-referential pass-through sets nothing new: no false failure.
+
+        Both Dockerfile spellings of the same variable — `$FIPS_REV` and
+        `${FIPS_REV}` — are the ARG handed on unchanged, so neither is a
+        value to compare with the pin.
+        """
+        path = self.tmp / "exit-node" / "Dockerfile"
+        path.write_text(
+            path.read_text(encoding="utf-8").rstrip("\n")
+            + "\nENV FIPS_REV=$FIPS_REV\n"
+              "ENV FIPS_REV=${FIPS_REV}\n",
+            encoding="utf-8")
+        result = self.run_checker()
+        self.assertEqual(result.returncode, 0,
+                         "a pass-through of the same variable was drift\n"
+                         + result.stdout + result.stderr)
+        self.assertIn("baseline OK", result.stdout)
+
+    def test_a_lowercase_variable_name_is_a_different_variable(self) -> None:
+        """`arg fips_rev=` is not `ARG FIPS_REV=`.
+
+        The case-insensitive flag covered the whole pattern, so it folded the
+        variable name too and a lowercase `fips_rev` at any value was read as
+        the pin and reported as drift. Only the instruction keyword is
+        case-insensitive.
+        """
+        path = self.tmp / "exit-node" / "Dockerfile"
+        path.write_text(
+            path.read_text(encoding="utf-8").rstrip("\n")
+            + "\narg fips_rev=deadbeef\n",
+            encoding="utf-8")
+        result = self.run_checker()
+        self.assertEqual(result.returncode, 0,
+                         "a lowercase `fips_rev` was read as FIPS_REV\n"
+                         + result.stdout + result.stderr)
+        self.assertIn("baseline OK", result.stdout)
+
+
 if __name__ == "__main__":
     unittest.main()

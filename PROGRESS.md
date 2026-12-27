@@ -138,3 +138,45 @@ Green: `tools/baseline/` 28 passed, `tools/` 43 passed, `python3 -I
 tools/baseline/check_baseline.py` exit 0. Coverage of `check_baseline.py` 97%
 (181 stmts, 5 miss). Evidence: `evidence/baseline/review-round2-{red,green}.txt`.
 Docs updated in the same commit: `docs/baseline.md`.
+
+## Review round 3 (third cross-family review, PR #2)
+
+A third independent review of `dockerfile_revs()` (glm-5.3) found two defects in
+exactly that function; both were re-derived against the live source by the
+manager before any fix. Three tests written first, run against the pre-fix
+checker: `2 failed, 1 passed` — saved to
+`evidence/baseline/review-round3-red.txt`.
+
+1. **[BLOCKER, a regression from round 2] every `$` value was skipped.**
+   `if value.startswith("$"): continue` swallowed every substitution,
+   including a later `ARG FIPS_REV=$OTHER` — the *last* declaration of
+   `FIPS_REV` and therefore the default the image builds. The earlier literal
+   passed and the checker exited 0 on a Dockerfile whose `FIPS_REV` no longer
+   defaults to the pin. Only a **self-referential pass-through** — a value that
+   is exactly `$FIPS_REV` or `${FIPS_REV}`, nothing else — is now skipped;
+   any other substitution is returned and compared to the pin like a literal.
+   Test: pristine Dockerfile plus `ARG DRIFT=<sha>` and `ARG FIPS_REV=$DRIFT`
+   must exit 1 with a DRIFT line (`$DRIFT` in `got`); before the fix it exited
+   0. Companion: a lone `ENV FIPS_REV=$FIPS_REV` — and the `${FIPS_REV}`
+   spelling — still exits 0 on the pristine tree.
+2. **[LOW] `re.I` folded the variable name, not just the keyword.**
+   `re.M | re.I` over the whole pattern made a lowercase `arg
+   fips_rev=deadbeef` line contribute a value and force a false failure; a
+   variable name is case-sensitive. Case-insensitivity is now scoped to the
+   instruction keyword with an inline group, `(?i:ARG|ENV)`. Test: a
+   lowercase `arg fips_rev=deadbeef` alongside the correct uppercase ARG is
+   not drift (exited 1 before), while the existing lowercase `arg
+   FIPS_REV=<other sha>` test still reports drift.
+
+`duplicate_conflicts()` was not touched: the manager has accepted that rule
+(identical duplicates exit 0, a disagreeing same-name cross-table pair is
+drift). Exit-code semantics, the `DRIFT <field>: expected ... got ...` line
+format, stdlib-only imports and `python3 -I` isolation are unchanged.
+
+Green: `tools/baseline/` 31 passed, `tools/` 46 passed, `python3 -I
+tools/baseline/check_baseline.py` exit 0 on the pristine tree. Coverage of
+`check_baseline.py` 97% (182 stmts, 5 miss) via
+`tools/baseline/_coverage_driver.py` run under
+`python3 -m coverage run --include='tools/baseline/check_baseline.py'`.
+Evidence: `evidence/baseline/review-round3-{red,green}.txt`. Docs updated in
+the same commit: `docs/baseline.md`.

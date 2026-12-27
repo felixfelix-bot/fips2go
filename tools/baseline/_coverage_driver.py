@@ -140,4 +140,16 @@ run("tag only entry", lambda t: append(
 run("continuation join", lambda t: append(
     t, "exit-node/Dockerfile", "\nENV FIPS_REV=\\\n    4444\n"))
 
+# --- the third review round's holes ---------------------------------------
+# A substituted value is the last declaration of the variable and therefore
+# the default the image builds; only a pass-through of the same variable may
+# be skipped. The case-folding covers the instruction keyword only.
+run("substituted fips rev", lambda t: append(
+    t, "exit-node/Dockerfile",
+    "\nARG DRIFT=1111\nARG FIPS_REV=$DRIFT\n"))
+run("dollar pass-through", lambda t: append(
+    t, "exit-node/Dockerfile", "\nENV FIPS_REV=$FIPS_REV\n"))
+run("lowercase variable name", lambda t: append(
+    t, "exit-node/Dockerfile", "\narg fips_rev=deadbeef\n"))
+
 print("coverage driver done", file=sys.stderr)

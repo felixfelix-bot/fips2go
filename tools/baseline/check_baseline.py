@@ -188,7 +188,11 @@ def dockerfile_revs(text: str) -> list[str]:
 
     Dockerfile *instructions* are case-insensitive, so `arg` and `ARG` are
     the same instruction and were both honoured by the build; matching only
-    the uppercase form left a lowercase second stage unread. `ENV FIPS_REV=`
+    the uppercase form left a lowercase second stage unread. That case-folding
+    is scoped to the keyword alone: a variable NAME is case-sensitive, so
+    `arg fips_rev=` declares a different variable and is not this pin
+    (`re.I` over the whole pattern folded the name too and reported drift on
+    a file that sets `FIPS_REV` correctly). `ENV FIPS_REV=`
     is read too: an ENV of the same name overrides an ARG at build time, so
     it decides which fips the image compiles.
 
@@ -196,18 +200,27 @@ def dockerfile_revs(text: str) -> list[str]:
     instruction as the one-line form, and a value split across lines would
     otherwise be read as absent. Every value found is returned — the caller
     decides that all of them must agree, and an empty list is never a pass.
+
+    Only a SELF-REFERENTIAL pass-through is skipped: a value that is exactly
+    `$FIPS_REV` or `${FIPS_REV}`, with nothing else on it. Skipping every
+    `$`-prefixed value hid the LAST declaration of the variable —
+    `ARG FIPS_REV=$OTHER`, the default the image actually builds — so the
+    earlier literal passed and a Dockerfile whose FIPS_REV no longer defaults
+    to the pin read as clean. Any other substitution is a value the build
+    uses, and is compared like a literal.
     """
     folded = re.sub(r"\\\r?\n[ \t]*", " ", text)
     pattern = re.compile(
-        r"^[ \t]*(?:ARG|ENV)[ \t]+(?:FIPS_REV=(?P<inline>\S+)|"
+        r"^[ \t]*(?i:ARG|ENV)[ \t]+(?:FIPS_REV=(?P<inline>\S+)|\b"
         r"(?P<named>FIPS_REV\b)[ \t]+(?P<assigned>\S+))",
-        re.M | re.I)
+        re.M)
+    pass_through = re.compile(r"\$(?:FIPS_REV|\{FIPS_REV\})")
     revs = []
     for match in pattern.finditer(folded):
         value = match.group("inline") or match.group("assigned")
-        # `ENV FIPS_REV=$FIPS_REV` passes the ARG through and sets nothing
+        # `ENV FIPS_REV=$FIPS_REV` hands the ARG on unchanged and sets nothing
         # new; comparing it to the pin would report drift on a correct file.
-        if value.startswith("$"):
+        if pass_through.fullmatch(value):
             continue
         revs.append(value)
     return revs

@@ -74,17 +74,26 @@ whole-file substring test of `rev=<short>#<full>` is satisfied by any crate of
 a shared repository (`fips-exit` resolves six), so it passed even when the
 pin's own block was gone.
 
-`ARG FIPS_REV=` is matched with `re.findall`, not `re.search`: every stage
+`ARG FIPS_REV=` is read at every match, not only the first: every stage
 that sets it must carry the pin's full commit, because a later stage at
-another revision builds a second fips nobody pinned. The match is
-case-insensitive — Dockerfile *instructions* are, so `arg FIPS_REV=` in a
-second stage was honoured by the build and invisible to the check — and it
-covers **`ENV FIPS_REV=` as well as `ARG`**: an ENV of the same name overrides
-an ARG at build time, so it decides which fips the image compiles. A
-pass-through (`ENV FIPS_REV=$FIPS_REV`) sets nothing new and is not compared;
-line continuations are folded first, so a value split across lines is read
-rather than seen as absent. Every value found must equal the pin's full sha,
-and a Dockerfile that sets `FIPS_REV` nowhere is drift, never a pass.
+another revision builds a second fips nobody pinned. It covers **`ENV
+FIPS_REV=` as well as `ARG`**: an ENV of the same name overrides an ARG at
+build time, so it decides which fips the image compiles. The **instruction
+keyword alone is case-insensitive** — Dockerfile instructions are, so `arg
+FIPS_REV=` in a second stage was honoured by the build and invisible to the
+check — while the **variable name is case-sensitive**: `arg fips_rev=` is a
+different variable, and reading it as this pin failed a file that sets
+`FIPS_REV` correctly. Line continuations are folded first, so a value split
+across lines is read rather than seen as absent.
+
+**Every value found is compared with the pin, except a self-referential
+pass-through of the same variable** (`ENV FIPS_REV=$FIPS_REV`, or
+`${FIPS_REV}`), which sets nothing new. Skipping every `$`-prefixed value
+instead hid the *last* declaration of the variable — `ARG FIPS_REV=$OTHER`,
+the default the image actually builds — so the earlier literal passed and a
+Dockerfile whose `FIPS_REV` no longer defaults to the pin read as clean. **A
+substituted value at another sha is drift** like a literal one, and a
+Dockerfile that sets `FIPS_REV` nowhere is drift, never a pass.
 
 ## Why it exists
 
@@ -111,7 +120,7 @@ refreshed.
 | `fips` rev | `shim/Cargo.toml`, `smoke/Cargo.toml` | the two manifests disagree, or the entry is pinned to a branch/tag (an empty `branch = ""` counts) |
 | pin URL | every manifest that names the pin | a pin points at another repository at the same revision |
 | `fips` locked | `shim/Cargo.lock`, `smoke/Cargo.lock` | the pin's own `[[package]]` block is missing, or its `source` is not `git+<url>?rev=<short>#<full>` (a manifest was bumped and the lock was not: `cargo update -p fips-mesh`) |
-| `FIPS_REV` | `exit-node/Dockerfile` | **any** stage's `ARG FIPS_REV=` **or `ENV FIPS_REV=`**, in any letter case, is not the full commit the lock resolved (GitHub serves no fetch by short hash); or the file sets it nowhere |
+| `FIPS_REV` | `exit-node/Dockerfile` | **any** stage's `ARG FIPS_REV=` **or `ENV FIPS_REV=`** is not the full commit the lock resolved (GitHub serves no fetch by short hash), or the file sets it nowhere. The instruction keyword is case-insensitive, the variable name is not; every value is compared except a self-referential pass-through of the same variable, so a substituted value is drift |
 | `package` rename | every manifest that names the pin | a dependency is repointed at another crate of the same repository at the same revision |
 | Duplicate name across tables | every manifest the tree contains | the same dependency name is declared in two tables with different url, rev, ref or package — the later table used to overwrite the earlier, hiding the entry the build resolves |
 | `fips-exit-*`, `pubdom-*` revs | `shim/Cargo.toml` (+ lock for the ones that resolve there) | a pin moved on one crate of a shared revision |

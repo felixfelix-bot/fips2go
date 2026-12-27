@@ -1,0 +1,116 @@
+GREEN — review round 3, after the fix to dockerfile_revs()
+
+$ python3 -m pytest tools/ -q   # exit 0
+..............................................                           [100%]
+46 passed in 2.54s
+
+$ python3 -m pytest tools/baseline -q   # exit 0
+...............................                                          [100%]
+31 passed in 2.18s
+
+$ python3 -I tools/baseline/check_baseline.py   # exit 0 (pristine tree)
+baseline OK: fips2go v0.22.0 @ fr34aky/fips2go 04063a52eb55ea46c54a1687d0e79afd684597ca (9 pins, 3 ABIs)
+
+$ python3 -m coverage run --include='tools/baseline/check_baseline.py' tools/baseline/_coverage_driver.py   # exit 0
+no baseline at /home/c08r4d0r/.tmp/cov-baseline-wsbbhqrd/tools/baseline/baseline.json
+baseline unreadable: Expecting property name enclosed in double quotes: line 1 column 2 (char 1)
+coverage driver done
+baseline OK: fips2go v0.22.0 @ fr34aky/fips2go 04063a52eb55ea46c54a1687d0e79afd684597ca (9 pins, 3 ABIs)
+ok: exit 0
+{
+  "root": "/home/c08r4d0r/.tmp/cov-baseline-gn1pjj9b",
+  "baseline": "fips2go v0.22.0 @ fr34aky/fips2go 04063a52eb55ea46c54a1687d0e79afd684597ca",
+  "ok": true,
+  "drift": []
+}
+ok json: exit 0
+no baseline: exit 2
+bad json: exit 2
+DRIFT shim/Cargo.toml:fips: expected 'eb6b539' got 'deadbeef'
+baseline check FAILED: 1 drift(s)
+pin bumped: exit 1
+DRIFT shim/Cargo.toml:fips url: expected 'https://github.com/fr34aky/fips' got 'https://github.com/attacker/fips'
+baseline check FAILED: 1 drift(s)
+pin repointed: exit 1
+DRIFT shim/Cargo.lock:fips: expected 'git+https://github.com/fr34aky/fips?rev=eb6b539#eb6b53963a7584ea4341eef70c0c5fcef9ba7a71' got 'git+https://github.com/fr34aky/fips?rev=eb6b539#0000000000000000000000000000000000000000'
+baseline check FAILED: 1 drift(s)
+stale lock: exit 1
+DRIFT shim/Cargo.lock:fips: expected 'git+https://github.com/fr34aky/fips?rev=eb6b539#eb6b53963a7584ea4341eef70c0c5fcef9ba7a71' got None
+baseline check FAILED: 1 drift(s)
+lock block renamed: exit 1
+DRIFT shim/Cargo.toml:unlisted git dependency: expected [] got ['dependencies.unlisted']
+baseline check FAILED: 1 drift(s)
+table dep: exit 1
+DRIFT smoke/Cargo.toml:unlisted git dependency: expected [] got ['profile.release.u']
+baseline check FAILED: 1 drift(s)
+reordered dep: exit 1
+DRIFT shim/Cargo.toml:unlisted git dependency: expected [] got ['patch.https://github.com/fr34aky/fips.p']
+baseline check FAILED: 1 drift(s)
+branch on a pin: exit 1
+DRIFT Cargo.toml unreadable: expected 'a parseable manifest' got "smoke/Cargo.toml: Expected '=' after a key in a key/value pair (at line 21, column 5)"
+unparseable: exit 1
+DRIFT n/Cargo.toml:unlisted manifest: expected [] got ['n/Cargo.toml']
+baseline check FAILED: 1 drift(s)
+new manifest: exit 1
+DRIFT exit-node/Dockerfile FIPS_REV: expected 'eb6b53963a7584ea4341eef70c0c5fcef9ba7a71' got '111163a7584ea4341eef70c0c5fcef9ba7a71'
+baseline check FAILED: 1 drift(s)
+dockerfile rev: exit 1
+DRIFT exit-node/Dockerfile FIPS_REV: expected 'eb6b53963a7584ea4341eef70c0c5fcef9ba7a71' got ['eb6b53963a7584ea4341eef70c0c5fcef9ba7a71', '2222']
+baseline check FAILED: 1 drift(s)
+dockerfile second stage: exit 1
+DRIFT exit-node/Dockerfile FIPS_REV: expected 'eb6b53963a7584ea4341eef70c0c5fcef9ba7a71' got None
+baseline check FAILED: 1 drift(s)
+dockerfile no rev: exit 1
+DRIFT abis in android/app/build.gradle.kts: expected ['arm64-v8a', 'armeabi-v7a', 'x86_64'] got ['arm64-v8a']
+baseline check FAILED: 1 drift(s)
+abi dropped: exit 1
+DRIFT abis in rust-toolchain.toml: expected ['arm64-v8a', 'armeabi-v7a', 'x86_64'] got ['armeabi-v7a', 'riscv64-linux-android', 'x86_64']
+baseline check FAILED: 1 drift(s)
+unknown target: exit 1
+DRIFT rust-toolchain.toml channel: expected '1.94.1' got '1.93.0'
+baseline check FAILED: 1 drift(s)
+channel moved: exit 1
+DRIFT android:minSdk: expected 26 got 24
+baseline check FAILED: 1 drift(s)
+sdk moved: exit 1
+DRIFT android-env.sh NDK: expected 'r27c' got 'r28c'
+baseline check FAILED: 1 drift(s)
+ndk moved: exit 1
+DRIFT shim/Cargo.toml:fips in more than one table: expected [] got ['dependencies.fips', 'dev-dependencies.fips']
+baseline check FAILED: 1 drift(s)
+decoy in a second table: exit 1
+baseline OK: fips2go v0.22.0 @ fr34aky/fips2go 04063a52eb55ea46c54a1687d0e79afd684597ca (9 pins, 3 ABIs)
+identical entries in two tables: exit 0
+DRIFT exit-node/Dockerfile FIPS_REV: expected 'eb6b53963a7584ea4341eef70c0c5fcef9ba7a71' got ['eb6b53963a7584ea4341eef70c0c5fcef9ba7a71', '2222']
+baseline check FAILED: 1 drift(s)
+lowercase arg, second stage: exit 1
+DRIFT exit-node/Dockerfile FIPS_REV: expected 'eb6b53963a7584ea4341eef70c0c5fcef9ba7a71' got ['eb6b53963a7584ea4341eef70c0c5fcef9ba7a71', '3333']
+baseline check FAILED: 1 drift(s)
+env fips rev: exit 1
+baseline OK: fips2go v0.22.0 @ fr34aky/fips2go 04063a52eb55ea46c54a1687d0e79afd684597ca (9 pins, 3 ABIs)
+env pass-through: exit 0
+DRIFT shim/Cargo.toml:fips-exit-pay package: expected 'fips-exit-pay' got 'fips-exit-coins'
+baseline check FAILED: 1 drift(s)
+package renamed: exit 1
+DRIFT shim/Cargo.toml:fips ref: expected 'rev' got ''
+baseline check FAILED: 1 drift(s)
+empty branch on a rev pin: exit 1
+DRIFT smoke/Cargo.toml:unlisted git dependency: expected [] got ['dependencies.tagged']
+baseline check FAILED: 1 drift(s)
+tag only entry: exit 1
+baseline OK: fips2go v0.22.0 @ fr34aky/fips2go 04063a52eb55ea46c54a1687d0e79afd684597ca (9 pins, 3 ABIs)
+continuation join: exit 0
+DRIFT exit-node/Dockerfile FIPS_REV: expected 'eb6b53963a7584ea4341eef70c0c5fcef9ba7a71' got ['eb6b53963a7584ea4341eef70c0c5fcef9ba7a71', '$DRIFT']
+baseline check FAILED: 1 drift(s)
+substituted fips rev: exit 1
+baseline OK: fips2go v0.22.0 @ fr34aky/fips2go 04063a52eb55ea46c54a1687d0e79afd684597ca (9 pins, 3 ABIs)
+dollar pass-through: exit 0
+baseline OK: fips2go v0.22.0 @ fr34aky/fips2go 04063a52eb55ea46c54a1687d0e79afd684597ca (9 pins, 3 ABIs)
+lowercase variable name: exit 0
+
+$ python3 -m coverage report -m --fail-under=80   # exit 0
+Name                               Stmts   Miss  Cover   Missing
+----------------------------------------------------------------
+tools/baseline/check_baseline.py     182      5    97%   161, 164, 235, 318, 457
+----------------------------------------------------------------
+TOTAL                                182      5    97%

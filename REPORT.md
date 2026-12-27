@@ -152,6 +152,23 @@ identical entries must stay exit 0); green `tools/baseline/` 28 passed,
 `evidence/baseline/review-round2-{red,green}.txt`. Docs updated in the same
 commit.
 
+### Two Dockerfile-reader defects, closed (review round 3)
+
+A third cross-family review (glm-5.3) found two defects in `dockerfile_revs()`;
+the manager re-derived both against the live source. One was a regression
+round 2 introduced.
+
+| # | Hole | Now |
+|---|---|---|
+| 10 | the round-2 fix skipped **every** `$`-prefixed value, so a later `ARG FIPS_REV=$OTHER` — the last declaration, the default the image builds — was dropped and the earlier literal passed: exit 0 with `FIPS_REV` no longer defaulting to the pin | only a **self-referential pass-through** (`$FIPS_REV`, `${FIPS_REV}` exactly) is skipped; any other substitution is compared to the pin and mismatches |
+| 11 | `re.M \| re.I` case-folded the whole pattern, so a lowercase `arg fips_rev=deadbeef` was read as this pin and forced a false failure | case-insensitivity scoped to the instruction keyword (`(?i:ARG\|ENV)`); the variable name is case-sensitive |
+
+RED `2 failed, 1 passed` (the third test is a negative guard: a lone
+pass-through must stay exit 0); green `tools/baseline/` 31 passed, `tools/`
+46 passed, coverage 97% (182 statements, 5 missed).
+`evidence/baseline/review-round3-{red,green}.txt`. `duplicate_conflicts()` was
+not changed. Docs updated in the same commit.
+
 ## Coverage
 
 **[corrected]** An earlier draft said the suite "does not instrument at 80%".
