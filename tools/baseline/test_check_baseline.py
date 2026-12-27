@@ -84,6 +84,23 @@ class TestBaseline(BaselineCase):
         self.assertEqual(result.returncode, 1)
         self.assertIn("shim/Cargo.lock:fips", result.stdout)
 
+    def test_a_git_dependency_the_baseline_never_lists_is_drift(self) -> None:
+        """The pins are a claim about every git revision the build compiles.
+
+        Checking only the pinned names leaves the other direction open: a new
+        ``git =`` dependency added to a manifest would build code the baseline
+        never described, and the checker would still say OK.
+        """
+        path = self.tmp / "shim" / "Cargo.toml"
+        path.write_text(
+            path.read_text(encoding="utf-8").rstrip("\n")
+            + '\nunlisted-dep = { git = "https://example.invalid/x", rev = "deadbeef" }\n',
+            encoding="utf-8")
+        result = self.run_checker()
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("unlisted git dependency", result.stdout)
+        self.assertIn("unlisted-dep", result.stdout)
+
     def test_an_exit_node_on_a_different_fips_is_drift(self) -> None:
         """The exit must speak the fips the phone does."""
         self.edit("exit-node/Dockerfile", "ARG FIPS_REV=eb6b539",

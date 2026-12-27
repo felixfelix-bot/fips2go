@@ -124,6 +124,17 @@ def check(root: Path, baseline: dict) -> list[Drift]:
             expect(f"{pin['dockerfile_arg']} FIPS_REV", pin["full"],
                    match.group("rev") if match else None)
 
+    # --- no git dependency the baseline does not describe -----------------
+    # Checking the pinned names only answers "did a pin move?". The other
+    # direction is what a new dependency looks like: a `git = ...` crate the
+    # baseline never recorded would build code nobody pinned, and every check
+    # above would still pass.
+    manifests = sorted({m for pin in baseline["pins"].values() for m in pin["manifests"]})
+    for manifest in manifests:
+        listed = {name for name, pin in baseline["pins"].items() if manifest in pin["manifests"]}
+        unlisted = sorted(set(git_deps(root, manifest)) - listed)
+        expect(f"{manifest}:unlisted git dependency", [], unlisted)
+
     # --- the ABI list in all three places, and only those ---------------
     for rel in baseline["abi_sources"]:
         expect(f"abis in {rel}", baseline["abis"], abis_from(root, rel))

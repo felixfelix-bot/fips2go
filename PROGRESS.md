@@ -58,3 +58,9 @@ claims from an earlier draft (marked **[corrected]** in REPORT.md).
 - Fork-only PR; exact-head CI; independent cross-family review and merge.
 - Physical-venue evidence (belongs to the existing task graph).
 - No wallet/payment changes. No acceptance gate waived.
+
+## 2026-12-27 03:0x — cold-review finding closed: unlisted git dependency
+
+checker walked only the pins, so a NEW `git = ...` crate in a manifest read as "no drift";
+reproduced with `unpinned_extra` in shim/Cargo.toml (exit 0), test observed RED, now exit 1.
+28 tooling tests pass; docs/baseline.md row added; coverage-plan test count corrected 9 -> 14.

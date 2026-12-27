@@ -42,6 +42,7 @@ refreshed.
 | `fips` locked | `shim/Cargo.lock`, `smoke/Cargo.lock` | a manifest was bumped and the lock was not (`cargo update -p fips-mesh`) |
 | `FIPS_REV` | `exit-node/Dockerfile` | the exit is not the full commit the lock resolved (GitHub serves no fetch by short hash) |
 | `fips-exit-*`, `pubdom-*` revs | `shim/Cargo.toml` (+ lock for the ones that resolve there) | a pin moved on one crate of a shared revision |
+| Unlisted git dependency | every manifest a pin names | a `git = ...` crate appears that no pin claims — a new dependency would otherwise build unpinned code and read as "no drift" |
 | ABI list | `build-native.sh`, `android/app/build.gradle.kts`, `rust-toolchain.toml` | the three disagree, or an ABI was added to one only |
 | Rust channel | `rust-toolchain.toml` | the toolchain moved |
 | App identity | `android/app/build.gradle.kts` | `applicationId`, `namespace`, `versionCode`, `versionName`, or any SDK level moved |
