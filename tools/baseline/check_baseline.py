@@ -22,6 +22,7 @@ import argparse
 import json
 import re
 import sys
+import tomllib
 from pathlib import Path
 
 BASELINE_NAME = "baseline.json"
@@ -40,8 +41,15 @@ TARGET_TO_ABI = {
     "x86_64-linux-android": "x86_64",
 }
 
-GIT_DEP = re.compile(
-    r'^(?P<name>[A-Za-z0-9_-]+)\s*=\s*\{[^}]*git\s*=\s*"(?P<url>[^"]+)"[^}]*rev\s*=\s*"(?P<rev>[0-9a-f]+)"')
+# A tree this checker does not descend into. `target/` is build output.
+# `vendor/`, `third_party/` and `node_modules/` are not part of this tree's
+# Cargo build (nothing in the workspace points at them); a Cargo.toml there
+# belongs to someone else's crates and is not a claim this baseline makes.
+SKIP_DIRS = {"target", "vendor", "third_party", "node_modules", ".git"}
+
+
+class UnreadableManifest(Exception):
+    """A Cargo.toml the checker cannot parse: drift, not a pass."""
 
 
 class Drift(Exception):
@@ -61,14 +69,80 @@ def read(root: Path, rel: str) -> str:
     return (root / rel).read_text(encoding="utf-8")
 
 
-def git_deps(root: Path, rel: str) -> dict[str, str]:
-    """Every ``name = { git = ..., rev = ... }`` in a Cargo.toml, by crate name."""
-    found: dict[str, str] = {}
-    for line in read(root, rel).splitlines():
-        match = GIT_DEP.match(line.strip())
-        if match:
-            found[match.group("name")] = match.group("rev")
+def git_deps(root: Path, rel: str) -> dict[str, dict]:
+    """Every git dependency in a Cargo.toml, by the crate's dependency name.
+
+    Parsed as TOML, so a `[dependencies.x]` sub-table, key order, an
+    uppercase rev, and a `branch =`/`tag =` ref are all seen. Each entry is
+    ``{"url": ..., "rev": ..., "ref": ...}``; ``rev`` is None when the entry
+    pins a branch or a tag instead of a commit.
+
+    Every table in the document is walked, not the three that normally hold
+    dependencies: a `git =` entry under `[patch.*]`, `[workspace.dependencies]`
+    or a target-specific table names a repository the build can fetch just as
+    well, and a table this reader skipped would be a dependency nobody checks.
+    """
+    try:
+        manifest = tomllib.loads(read(root, rel))
+    except tomllib.TOMLDecodeError as exc:
+        raise UnreadableManifest(f"{rel}: {exc}") from exc
+    found: dict[str, dict] = {}
+
+    def walk(node: dict) -> None:
+        for key, value in node.items():
+            if not isinstance(value, dict):
+                continue
+            if isinstance(value.get("git"), str):
+                found[key] = {
+                    "url": value["git"],
+                    "rev": value.get("rev"),
+                    "ref": value.get("branch") or value.get("tag"),
+                }
+            else:
+                walk(value)
+
+    walk(manifest)
     return found
+
+
+def manifests_in(root: Path) -> list[str]:
+    """Every Cargo.toml in the tree, relative and sorted, minus build output.
+
+    Enumerated from the tree rather than from the baseline's pin list: a
+    manifest the baseline has never heard of is exactly where an unpinned
+    git dependency would hide.
+    """
+    found = []
+    for path in root.rglob("Cargo.toml"):
+        if not path.is_file():
+            continue
+        rel = path.relative_to(root)
+        if any(part in SKIP_DIRS for part in rel.parts[:-1]):
+            continue
+        found.append(rel.as_posix())
+    return sorted(found)
+
+
+def lock_source(text: str, package: str) -> str | None:
+    """The ``source`` URL of the ``[[package]]`` block named ``package``.
+
+    Scoped to the block rather than searched in the whole file: the same
+    ``rev=<short>#<full>`` substring appears in every crate of a shared
+    repository, so a whole-file substring test passes when the pin's own
+    block was removed or resolved elsewhere.
+    """
+    for block in text.split("[[package]]")[1:]:
+        name = re.search(r'^name\s*=\s*"(?P<name>[^"]+)"', block, re.M)
+        if not name or name.group("name") != package:
+            continue
+        source = re.search(r'^source\s*=\s*"(?P<source>[^"]+)"', block, re.M)
+        return source.group("source") if source else None
+    return None
+
+
+def dockerfile_revs(text: str) -> list[str]:
+    """Every ``ARG FIPS_REV=`` value in a Dockerfile, in order."""
+    return re.findall(r"^\s*ARG\s+FIPS_REV=(?P<rev>\S+)", text, re.M)
 
 
 def abis_from(root: Path, rel: str) -> list[str]:
@@ -101,39 +175,69 @@ def check(root: Path, baseline: dict) -> list[Drift]:
     for name, pin in baseline["pins"].items():
         for manifest in pin["manifests"]:
             deps = git_deps(root, manifest)
-            expect(f"{manifest}:{name}", pin["rev"], deps.get(name))
+            entry = deps.get(name)
+            expect(f"{manifest}:{name}", pin["rev"], entry["rev"] if entry else None)
+            # A `branch =` or `tag =` ref moves, so it is drift and said so as
+            # drift: "pinned to a branch" and "not a git dependency" are
+            # different facts and only the first is true here.
+            expect(f"{manifest}:{name} ref", "rev",
+                   (entry["ref"] or "rev") if entry else None)
+            # The revision alone does not say which repository it is in: a pin
+            # repointed to another repo at the same sha reads as unchanged.
+            expect(f"{manifest}:{name} url", pin.get("url"),
+                   entry["url"] if entry else None)
 
         # The same pin must appear in every lockfile that resolves it, and
         # must have resolved to the commit we expect: a bumped Cargo.toml
-        # with a stale Cargo.lock builds the OLD revision.
+        # with a stale Cargo.lock builds the OLD revision. Scoped to the
+        # pin's own [[package]] block: the same source line appears in every
+        # crate of a shared repository, so a file-wide substring test passes
+        # even when the pin's own block resolved elsewhere.
         for lock in pin.get("locks", []):
-            text = read(root, lock)
-            # Cargo writes `rev=<short>#<full>`; with the full commit known
-            # the check is that the lock resolved the pin to that commit.
+            # `package` is the crate name the lock resolves; it is not always
+            # the dependency name (shim renames `fips-mesh` to `fips`), and a
+            # pin without one cannot be located in a lock at all.
+            package = pin.get("package")
+            source = lock_source(read(root, lock), package) if package else None
+            # Cargo writes the pin's source as
+            #   git+<url>?rev=<short>#<full>
+            # so with the full commit known the whole line is the check: the
+            # repository (a repoint at the same rev is drift), the ref, and
+            # the commit the lock resolved.
+            prefix = f"git+{pin.get('url')}?rev={pin['rev']}#"
             if "full" in pin:
-                expect(f"{lock}:{name}", True, f"rev={pin['rev']}#{pin['full']}" in text)
+                expect(f"{lock}:{name}", f"{prefix}{pin['full']}", source)
             else:
-                expect(f"{lock}:{name}", True, f"rev={pin['rev']}#" in text)
+                expect(f"{lock}:{name}", True,
+                       bool(source) and source.startswith(prefix))
 
         # The exit node builds the fips daemon at the same revision, so the
         # exit speaks the fips the phone does. GitHub serves no fetch by a
-        # short hash, so that file carries the full commit.
+        # short hash, so that file carries the full commit. EVERY stage that
+        # sets FIPS_REV must carry it: a later stage at another revision
+        # builds a second fips nobody pinned.
         if "dockerfile_arg" in pin:
-            dockerfile = read(root, pin["dockerfile_arg"])
-            match = re.search(r"^ARG FIPS_REV=(?P<rev>\S+)", dockerfile, re.M)
+            revs = dockerfile_revs(read(root, pin["dockerfile_arg"]))
             expect(f"{pin['dockerfile_arg']} FIPS_REV", pin["full"],
-                   match.group("rev") if match else None)
+                   revs[0] if len(revs) == 1 else revs or None)
 
     # --- no git dependency the baseline does not describe -----------------
     # Checking the pinned names only answers "did a pin move?". The other
     # direction is what a new dependency looks like: a `git = ...` crate the
     # baseline never recorded would build code nobody pinned, and every check
     # above would still pass.
-    manifests = sorted({m for pin in baseline["pins"].values() for m in pin["manifests"]})
-    for manifest in manifests:
+    #
+    # Every Cargo.toml in the tree is read, not just the ones a pin names:
+    # deriving the list from the baseline means a new workspace member — the
+    # likeliest home for a fresh, unpinned git dependency — is never opened.
+    known = {m for pin in baseline["pins"].values() for m in pin["manifests"]}
+    for manifest in manifests_in(root):
+        if manifest not in known:
+            expect(f"{manifest}:unlisted manifest", [], [manifest])
+            continue
         listed = {name for name, pin in baseline["pins"].items() if manifest in pin["manifests"]}
-        unlisted = sorted(set(git_deps(root, manifest)) - listed)
-        expect(f"{manifest}:unlisted git dependency", [], unlisted)
+        found = {name: spec for name, spec in git_deps(root, manifest).items() if name not in listed}
+        expect(f"{manifest}:unlisted git dependency", [], sorted(found))
 
     # --- the ABI list in all three places, and only those ---------------
     for rel in baseline["abi_sources"]:
@@ -198,7 +302,14 @@ def main(argv: list[str] | None = None) -> int:
         print(f"baseline unreadable: {exc}", file=sys.stderr)
         return 2
 
-    drifts = check(root, baseline)
+    try:
+        drifts = check(root, baseline)
+    except UnreadableManifest as exc:
+        # A manifest this checker cannot parse is drift, not a pass: the
+        # dependency it holds is unread, so nothing about it is verified.
+        print(Drift("Cargo.toml unreadable", "a parseable manifest", str(exc)).line())
+        return 1
+
     if args.json:
         print(json.dumps({
             "root": str(root),

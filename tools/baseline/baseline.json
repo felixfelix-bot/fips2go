@@ -22,6 +22,8 @@
     "fips": {
       "rev": "eb6b539",
       "full": "eb6b53963a7584ea4341eef70c0c5fcef9ba7a71",
+      "url": "https://github.com/fr34aky/fips",
+      "package": "fips-mesh",
       "manifests": ["shim/Cargo.toml", "smoke/Cargo.toml"],
       "locks": ["shim/Cargo.lock", "smoke/Cargo.lock"],
       "dockerfile_arg": "exit-node/Dockerfile"
@@ -29,35 +31,44 @@
     "fips-exit-pay": {
       "rev": "05bfd87",
       "full": "05bfd87cb8a4cde3a7071ef74ee72a025db3d2c9",
+      "url": "https://github.com/fr34aky/fips-exit",
+      "package": "fips-exit-pay",
       "manifests": ["shim/Cargo.toml"],
       "locks": ["shim/Cargo.lock"]
     },
     "fips-exit-coins": {
       "rev": "05bfd87",
+      "url": "https://github.com/fr34aky/fips-exit",
       "manifests": ["shim/Cargo.toml"]
     },
     "fips-exit-channel": {
       "rev": "05bfd87",
+      "url": "https://github.com/fr34aky/fips-exit",
       "manifests": ["shim/Cargo.toml"]
     },
     "fips-exit-payd": {
       "rev": "05bfd87",
+      "url": "https://github.com/fr34aky/fips-exit",
       "manifests": ["shim/Cargo.toml"]
     },
     "fips-exit-net": {
       "rev": "05bfd87",
+      "url": "https://github.com/fr34aky/fips-exit",
       "manifests": ["shim/Cargo.toml"]
     },
     "fips-exit-proto": {
       "rev": "05bfd87",
+      "url": "https://github.com/fr34aky/fips-exit",
       "manifests": ["shim/Cargo.toml"]
     },
     "pubdom-core": {
       "rev": "8a64884",
+      "url": "https://github.com/fr34aky/fips-pub-domains",
       "manifests": ["shim/Cargo.toml"]
     },
     "pubdom-resolve": {
       "rev": "8a64884",
+      "url": "https://github.com/fr34aky/fips-pub-domains",
       "manifests": ["shim/Cargo.toml"]
     }
   },

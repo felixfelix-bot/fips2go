@@ -157,7 +157,7 @@ class TestBaseline(BaselineCase):
             elif isinstance(node, ast.ImportFrom) and node.module:
                 imported.add(node.module.split(".")[0])
         self.assertEqual(
-            imported - {"__future__", "argparse", "json", "re", "sys", "pathlib"},
+            imported - {"__future__", "argparse", "json", "re", "sys", "pathlib", "tomllib"},
             set(), "the checker imports something beyond reading and parsing")
 
 
@@ -208,6 +208,171 @@ class TestFalseOkGuards(BaselineCase):
         result = self.run_checker()
         self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
         self.assertIn("NDK", result.stdout)
+
+
+class TestDependencyParsingHoles(BaselineCase):
+    """Ways a git dependency could be present and still read as 'no drift'.
+
+    Each of these was an independent review finding: the checker exited 0 on
+    a tree that carried a git dependency it never looked at, or that pointed
+    somewhere else under the same revision string.
+    """
+
+    def test_a_git_dependency_in_table_form_is_drift(self) -> None:
+        """A `[dependencies.x]` table with a branch ref is still a git dep.
+
+        The old read was a regex over single-line inline tables with a
+        lowercase `rev`, so a sub-table, or an entry pinned by `branch`, was
+        not seen as a git dependency at all — not by the pin check and not by
+        the unlisted-dependency scan.
+        """
+        path = self.tmp / "shim" / "Cargo.toml"
+        path.write_text(
+            path.read_text(encoding="utf-8").rstrip("\n")
+            + '\n[dependencies.unlisted-tbl]\n'
+              'git = "https://example.invalid/y"\n'
+              'branch = "main"\n',
+            encoding="utf-8")
+        result = self.run_checker()
+        self.assertEqual(result.returncode, 1,
+                         "a table-form git dependency was not drift\n"
+                         + result.stdout + result.stderr)
+        self.assertIn("unlisted git dependency", result.stdout)
+        self.assertIn("unlisted-tbl", result.stdout)
+
+    def test_a_git_dependency_with_keys_out_of_order_is_drift(self) -> None:
+        """Key order and rev case must not hide a dependency.
+
+        `{ rev = "...", git = "..." }` puts the url after the rev and an
+        uppercase rev is valid hex in git; neither form matched the old
+        regex, so the crate was invisible.
+        """
+        path = self.tmp / "smoke" / "Cargo.toml"
+        path.write_text(
+            path.read_text(encoding="utf-8").rstrip("\n")
+            + '\nunlisted-reordered = { rev = "DEADBEEF", git = "https://example.invalid/z" }\n',
+            encoding="utf-8")
+        result = self.run_checker()
+        self.assertEqual(result.returncode, 1,
+                         "a git dependency with reordered keys was not drift\n"
+                         + result.stdout + result.stderr)
+        self.assertIn("unlisted-reordered", result.stdout)
+
+    def test_a_pin_repointed_to_another_repository_is_drift(self) -> None:
+        """Same rev, different repository: the rev check alone passes.
+
+        Without the repository URL in the baseline, a pin rewritten to
+        `github.com/attacker/fips` at the same commit satisfied both the
+        manifest and the lock check.
+        """
+        self.edit("shim/Cargo.toml", 'git = "https://github.com/fr34aky/fips"',
+                  'git = "https://github.com/attacker/fips"')
+        result = self.run_checker()
+        self.assertEqual(result.returncode, 1,
+                         "a pin pointing at another repository was not drift\n"
+                         + result.stdout + result.stderr)
+        self.assertIn("url", result.stdout)
+        self.assertIn("shim/Cargo.toml:fips", result.stdout)
+
+    def test_a_manifest_the_baseline_does_not_know_is_drift(self) -> None:
+        """The unlisted scan must read every manifest in the tree.
+
+        Deriving the manifest list from the pins means a new workspace
+        member with a `git =` dependency is never opened.
+        """
+        (self.tmp / "newcrate").mkdir()
+        (self.tmp / "newcrate" / "Cargo.toml").write_text(
+            '[package]\nname = "newcrate"\nversion = "0.1.0"\n\n'
+            '[dependencies]\n'
+            'sneaky = { git = "https://example.invalid/sneaky", rev = "feedface" }\n',
+            encoding="utf-8")
+        result = self.run_checker()
+        self.assertEqual(result.returncode, 1,
+                         "a git dependency in an unknown manifest was not drift\n"
+                         + result.stdout + result.stderr)
+        self.assertIn("newcrate/Cargo.toml", result.stdout)
+
+    def test_a_lock_entry_under_another_package_name_is_drift(self) -> None:
+        """The lock check must be scoped to the pin's own package block.
+
+        A bare substring test of `rev=<short>#<full>` was satisfied by any
+        block carrying that source line, so a lockfile whose pin block
+        disappeared — or resolved another crate at that commit — still read
+        as locked at the right revision.
+        """
+        self.edit("shim/Cargo.lock", 'name = "fips-mesh"', 'name = "fips-mesh-renamed"')
+        result = self.run_checker()
+        self.assertEqual(result.returncode, 1,
+                         "a lockfile without the pin's package block was not drift\n"
+                         + result.stdout + result.stderr)
+        self.assertIn("shim/Cargo.lock:fips", result.stdout)
+
+    def test_a_second_stage_at_another_fips_rev_is_drift(self) -> None:
+        """Every `ARG FIPS_REV=` in a multi-stage Dockerfile must agree.
+
+        Only the first match was inspected, so a later stage building a
+        different fips revision passed.
+        """
+        path = self.tmp / "exit-node" / "Dockerfile"
+        path.write_text(
+            path.read_text(encoding="utf-8").rstrip("\n")
+            + "\nFROM rust:1.94.1-bookworm AS build-other\n"
+              "ARG FIPS_REV=1111111111111111111111111111111111111111\n",
+            encoding="utf-8")
+        result = self.run_checker()
+        self.assertEqual(result.returncode, 1,
+                         "a second stage at another fips rev was not drift\n"
+                         + result.stdout + result.stderr)
+        self.assertIn("exit-node/Dockerfile FIPS_REV", result.stdout)
+
+
+    def test_a_pinned_dependency_on_a_branch_is_drift_not_absence(self) -> None:
+        """A branch ref is drift, and reported as a ref, not as a missing dep.
+
+        Reading only a lowercase `rev` made an entry pinned by `branch` look
+        like a crate that is not a git dependency at all, so the report said
+        "no such pin" instead of "this pin moves".
+        """
+        path = self.tmp / "shim" / "Cargo.toml"
+        text = path.read_text(encoding="utf-8")
+        old = ('fips = { git = "https://github.com/fr34aky/fips", rev = "eb6b539", '
+               'package = "fips-mesh", default-features = false }')
+        self.assertIn(old, text, "fixture drifted")
+        path.write_text(text.replace(old, '[dependencies.fips]\n'
+                                          'git = "https://github.com/fr34aky/fips"\n'
+                                          'branch = "android-hooks"\n'
+                                          'package = "fips-mesh"\n'), encoding="utf-8")
+        result = self.run_checker()
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn("shim/Cargo.toml:fips ref", result.stdout)
+        self.assertIn("android-hooks", result.stdout)
+
+    def test_a_manifest_that_does_not_parse_is_drift_not_a_pass(self) -> None:
+        """An unparseable manifest hides its dependencies: fail closed."""
+        path = self.tmp / "smoke" / "Cargo.toml"
+        path.write_text(path.read_text(encoding="utf-8") + "\nthis is not toml\n",
+                        encoding="utf-8")
+        result = self.run_checker()
+        self.assertEqual(result.returncode, 1,
+                         "an unparseable manifest was not drift\n"
+                         + result.stdout + result.stderr)
+        self.assertIn("Cargo.toml unreadable", result.stdout)
+
+    def test_a_vendored_manifest_is_not_the_trees_dependency(self) -> None:
+        """A check that scans every Cargo.toml still ignores other people's.
+
+        `vendor/` and `target/` hold build output and vendored crates, not
+        claims this baseline makes; descending into them would report drift
+        on a tree nobody changed.
+        """
+        (self.tmp / "vendor" / "other").mkdir(parents=True)
+        (self.tmp / "vendor" / "other" / "Cargo.toml").write_text(
+            '[dependencies]\nother = { git = "https://example.invalid/o", rev = "aa" }\n',
+            encoding="utf-8")
+        result = self.run_checker()
+        self.assertEqual(result.returncode, 0,
+                         "a vendored manifest was read as the tree's own\n"
+                         + result.stdout + result.stderr)
 
 
 if __name__ == "__main__":

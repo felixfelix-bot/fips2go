@@ -19,7 +19,7 @@ therefore:
 | Exit node Python | `python3 -I -m unittest discover -s exit-node -v` | 88 tests, 88 pass |
 | Translations | `python3 -I android/check-translations.py` | 848 strings × every language, 0 errors |
 | Pin/ABI invariants | `.github/workflows/build.yml` checks job | 5 shell guards |
-| Baseline invariants | `tools/baseline/check_baseline.py` + its 14 tests | new in this PR |
+| Baseline invariants | `tools/baseline/check_baseline.py` + its 22 tests | new in this PR |
 | Kotlin UI | none automated in-repo | — |
 
 The Rust tests are `#[cfg(test)]` modules inside `shim/src/*.rs`, 376 of
@@ -144,7 +144,7 @@ Ordered by what would catch the most expensive mistakes first.
 
 ## What this PR adds, and what it does not
 
-Added: `tools/baseline/check_baseline.py` and its 14 tests (TDD: the tests
+Added: `tools/baseline/check_baseline.py` and its 22 tests (TDD: the tests
 failed before `baseline.json` existed), `docs/baseline.md`, this plan, and
 the measured numbers from the v0.22.0 host suite. The Baseline check is
 the only new automated check in this PR; it does not touch the Rust code,

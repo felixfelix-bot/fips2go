@@ -1,0 +1,31 @@
+# GREEN: check_baseline.py with the five review fixes, 01a6d8d + working tree
+
+## python3 -m pytest tools/baseline/ -q
+......................                                                   [100%]
+22 passed in 1.42s
+
+## python3 -m pytest tools/ -q
+.....................................                                    [100%]
+37 passed in 1.58s
+
+## python3 -I -m unittest discover -s tools/baseline  (the CI invocation)
+Ran 22 tests in 1.416s
+
+OK
+
+## python3 -I tools/baseline/check_baseline.py
+baseline OK: fips2go v0.22.0 @ fr34aky/fips2go 04063a52eb55ea46c54a1687d0e79afd684597ca (9 pins, 3 ABIs)
+exit=0
+
+## coverage of tools/baseline/check_baseline.py
+# The checker's tests drive it as a subprocess (python3 -I), so pytest-cov
+# sees no data for it; tools/baseline/_coverage_driver.py drives the same
+# trees in-process under coverage instead.
+$ python3 -m coverage run --include='tools/baseline/check_baseline.py' tools/baseline/_coverage_driver.py
+$ python3 -m coverage report -m --fail-under=80
+Name                               Stmts   Miss  Cover   Missing
+----------------------------------------------------------------
+tools/baseline/check_baseline.py     148      5    97%   118, 121, 154, 211, 332
+----------------------------------------------------------------
+TOTAL                                148      5    97%
+coverage exit=0

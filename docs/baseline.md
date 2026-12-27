@@ -16,6 +16,48 @@ It reads files and nothing else — no build, no install, no network. That is
 asserted by a test (`test_the_checker_reads_only`), so the check stays cheap
 enough to run before every build and in CI beside the existing guards.
 
+### How dependencies are read
+
+Git dependencies are parsed out of each `Cargo.toml` **as TOML** (`tomllib`,
+stdlib), not matched with a regex over lines. The difference is not
+cosmetic: a single-line regex only sees `name = { git = "...", rev = "abc123" }`
+in that exact shape, so a `[dependencies.name]` sub-table, a `branch =`/`tag =`
+ref, an uppercase rev, or the same keys in another order were invisible to
+both the pin check and the unlisted-dependency scan — the checker exited 0 on
+a tree carrying an unlisted git dependency. Every table in the document is
+walked (`[dependencies]`, `[dev-dependencies]`, `[build-dependencies]`,
+`[patch.*]`, `[workspace.dependencies]`, target-specific tables), so an entry
+under any of them is seen. An entry pinned by `branch` or `tag` is reported as
+drift (`<manifest>:<name> ref`) rather than dismissed as "not a git dep": a
+moving ref is not a revision a build can be reproduced from.
+
+A manifest that does not parse is itself drift (exit 1, `DRIFT Cargo.toml
+unreadable`), never a pass: the dependencies it holds are unread.
+
+### Every manifest, and the repository URL
+
+Every `Cargo.toml` in the tree is enumerated (`**/Cargo.toml`, skipping
+`target/`, `vendor/`, `third_party/`, `node_modules/` and `.git` — build
+output and other people's crates, not claims this baseline makes). A manifest
+the baseline does not name in any pin's `manifests` is drift (`<manifest>:unlisted
+manifest`), and within a known manifest an unclaimed git dependency is drift.
+Deriving the manifest list from the pins instead means a new workspace member —
+the likeliest home for a fresh, unpinned git dependency — is never opened.
+
+Each pin also records the repository **`url`** it comes from, and the check
+compares it. The revision alone does not say which repository it is in: a pin
+repointed to `github.com/attacker/fips` at the same commit satisfied the old
+manifest and lock checks. The lock check is block-scoped the same way: it
+locates the `[[package]]` block whose `name` is the pin's `package` and
+compares that block's `source` against `git+<url>?rev=<short>#<full>`. A
+whole-file substring test of `rev=<short>#<full>` is satisfied by any crate of
+a shared repository (`fips-exit` resolves six), so it passed even when the
+pin's own block was gone.
+
+`ARG FIPS_REV=` is matched with `re.findall`, not `re.search`: every stage
+that sets it must carry the pin's full commit, because a later stage at
+another revision builds a second fips nobody pinned.
+
 ## Why it exists
 
 `build.yml` already enforces the fips pin sync between the two manifests and
@@ -38,11 +80,14 @@ refreshed.
 
 | Field | Read from | Fails when |
 |---|---|---|
-| `fips` rev | `shim/Cargo.toml`, `smoke/Cargo.toml` | the two manifests disagree |
-| `fips` locked | `shim/Cargo.lock`, `smoke/Cargo.lock` | a manifest was bumped and the lock was not (`cargo update -p fips-mesh`) |
-| `FIPS_REV` | `exit-node/Dockerfile` | the exit is not the full commit the lock resolved (GitHub serves no fetch by short hash) |
+| `fips` rev | `shim/Cargo.toml`, `smoke/Cargo.toml` | the two manifests disagree, or the entry is pinned to a branch/tag |
+| pin URL | every manifest that names the pin | a pin points at another repository at the same revision |
+| `fips` locked | `shim/Cargo.lock`, `smoke/Cargo.lock` | the pin's own `[[package]]` block is missing, or its `source` is not `git+<url>?rev=<short>#<full>` (a manifest was bumped and the lock was not: `cargo update -p fips-mesh`) |
+| `FIPS_REV` | `exit-node/Dockerfile` | **any** stage's `ARG FIPS_REV=` is not the full commit the lock resolved (GitHub serves no fetch by short hash) |
 | `fips-exit-*`, `pubdom-*` revs | `shim/Cargo.toml` (+ lock for the ones that resolve there) | a pin moved on one crate of a shared revision |
-| Unlisted git dependency | every manifest a pin names | a `git = ...` crate appears that no pin claims — a new dependency would otherwise build unpinned code and read as "no drift" |
+| Unlisted manifest | every `Cargo.toml` in the tree | a manifest appears that no pin names — a new workspace member is never assumed clean |
+| Unlisted git dependency | every manifest the tree contains | a `git = ...` crate appears that no pin claims — a new dependency would otherwise build unpinned code and read as "no drift" |
+| Unparseable manifest | every `Cargo.toml` in the tree | a manifest will not parse, so its dependencies cannot be read |
 | ABI list | `build-native.sh`, `android/app/build.gradle.kts`, `rust-toolchain.toml` | the three disagree, or an ABI was added to one only |
 | Rust channel | `rust-toolchain.toml` | the toolchain moved |
 | App identity | `android/app/build.gradle.kts` | `applicationId`, `namespace`, `versionCode`, `versionName`, or any SDK level moved |
@@ -54,8 +99,12 @@ Change the value in the tree and in `baseline.json` **in the same commit**,
 so the baseline never describes a tree that no other commit contains. A
 release bump moves `versionCode` and `versionName`; a fips pin bump moves
 the rev in both manifests, both lockfiles, and the Dockerfile, and then
-`baseline.json`'s `pins.fips`. Run the checker after: a refresh that missed
-a place shows up as a drift against the value you just wrote.
+`baseline.json`'s `pins.fips` — including its `url`, which is compared too.
+A pin's `package` is the crate name the lock resolves, which is not always the
+dependency name (`shim` renames `fips-mesh` to `fips`); a pin with `locks` and
+no `package` cannot be located in a lockfile and is drift. Run the checker
+after: a refresh that missed a place shows up as a drift against the value you
+just wrote.
 
 The measured values carry the date and the machine they were measured on,
 because the toolchain half of a baseline is a property of a machine as much
