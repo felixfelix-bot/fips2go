@@ -64,3 +64,43 @@ claims from an earlier draft (marked **[corrected]** in REPORT.md).
 checker walked only the pins, so a NEW `git = ...` crate in a manifest read as "no drift";
 reproduced with `unpinned_extra` in shim/Cargo.toml (exit 0), test observed RED, now exit 1.
 28 tooling tests pass; docs/baseline.md row added; coverage-plan test count corrected 9 -> 14.
+
+## 2026-12-27 — five false-OK holes closed in the baseline checker
+
+An independent cross-family review (glm-5.3, PR #2 comment 8111698503) found
+five ways `tools/baseline/check_baseline.py` could exit 0 on a drifted tree.
+All five re-derived and reproduced here before any fix; nine new tests
+written first, run against the pre-fix checker (`8 failed, 14 passed`), saved
+to `evidence/baseline/review-fixes-red.txt`.
+
+1. **[BLOCKER] git deps read by regex.** `GIT_DEP` matched only a one-line
+   inline table with a lowercase `rev`, so a `[dependencies.x]` sub-table, a
+   `branch =`/`tag =` ref, an uppercase rev, or another key order was
+   invisible to the pin check *and* the unlisted scan. Now parsed with
+   `tomllib`, walking every table in the document. A branch/tag ref is
+   reported as `<manifest>:<name> ref` drift, not as "not a git dep".
+   `test_the_checker_reads_only`'s allowlist gains `tomllib` (stdlib).
+2. **[HIGH] no repository URL in a pin.** Same rev, different repo passed
+   both the manifest and lock checks. Every pin in `baseline.json` now
+   carries the real `url` read out of the manifests (fr34aky/fips,
+   fr34aky/fips-exit, fr34aky/fips-pub-domains) and it is compared.
+3. **[MEDIUM] manifest list derived from the pins.** A git dep in any other
+   `Cargo.toml` was never read. The tree's manifests are now enumerated
+   (`**/Cargo.toml`, skipping `target/`, `vendor/`, `third_party/`,
+   `node_modules/`, `.git`) and an unknown manifest is drift. An unparseable
+   manifest is drift too (was an uncaught traceback).
+4. **[MEDIUM] lock check was a whole-file substring.** Now `lock_source()`
+   finds the `[[package]]` block whose `name` is the pin's `package` (new
+   `package` key: `fips-mesh` for the renamed `fips` dep) and compares that
+   block's `source` against `git+<url>?rev=<short>#<full>`.
+5. **[LOW] only the first `ARG FIPS_REV=` was read.** Now `re.findall`; every
+   stage's value must be the pin's full sha.
+
+Green: `tools/baseline/` 22 passed, `tools/` 37 passed, `python3 -I
+tools/baseline/check_baseline.py` exit 0. Line coverage of
+`check_baseline.py` 97% (`tools/baseline/_coverage_driver.py`, since the
+tests drive the checker as a subprocess and pytest-cov sees nothing).
+Evidence: `evidence/baseline/review-fixes-{red,green}.txt`. Docs updated in
+the same commit: `docs/baseline.md` (TOML parsing, per-pin URL, every
+manifest known, block-scoped lock check), `docs/coverage-plan.md` (test
+count 14 -> 22).

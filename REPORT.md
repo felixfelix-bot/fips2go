@@ -19,9 +19,12 @@ check a machine runs rather than a claim a person makes.
    left open.
 
 2. **`tools/baseline/`** — a drift check against a pinned baseline. Every
-   `fips`, `fips-exit*` and `pubdom-*` git revision, the toolchain versions
-   the build needs, and the ABI list are recorded in `baseline.json`;
-   `check_baseline.py` re-reads the tree and fails on any difference.
+   `fips`, `fips-exit*` and `pubdom-*` git revision **and repository URL**,
+   the toolchain versions the build needs, and the ABI list are recorded in
+   `baseline.json`; `check_baseline.py` re-reads the tree and fails on any
+   difference. Git dependencies are parsed as TOML, every `Cargo.toml` in the
+   tree is checked, and the lock check is scoped to the pin's own package
+   block (`docs/baseline.md`, *How dependencies are read*).
 
 3. **`tools/qemu/`** — `emulator-baseline.sh` builds nothing, but installs
    the x86_64 debug APK in a headless Android emulator and records that it
@@ -47,7 +50,8 @@ No wallet or payment semantics are touched.
 | check | command | result |
 |---|---|---|
 | baseline drift | `python3 -I tools/baseline/check_baseline.py` | OK (0 differences) |
-| baseline unit tests | `python3 -I -m unittest discover -s tools/baseline` | 9 passed |
+| baseline unit tests | `python3 -I -m unittest discover -s tools/baseline` | 22 passed |
+| all tooling tests | `python3 -m pytest tools/ -q` | 37 passed |
 | QEMU lane unit tests | `python3 -I -m unittest discover -s tools/qemu` | 15 passed |
 | Rust host suite | `(cd shim && cargo test --locked)` | **355 passed, 1 failed** |
 | coverage report | `cargo llvm-cov report --summary-only` | 80.43% lines (see caveat) |
@@ -109,6 +113,26 @@ adjudication belongs on a clean venue (CI's ubuntu-24.04 has no such file),
 or behind a supported per-test ACL path. Full output:
 `evidence/host-tests/retry-host-tests.txt`.
 
+### Five false-OK holes in the checker, closed
+
+An independent cross-family review (glm-5.3, PR #2 comment 8111698503) found
+five ways the checker exited 0 on a drifted tree. Each was reproduced, given a
+test that fails against the pre-fix checker, then fixed:
+
+| # | Hole | Now |
+|---|---|---|
+| 1 | git deps matched by a one-line regex, so a `[dependencies.x]` table, a `branch`/`tag` ref, an uppercase rev or another key order was invisible to both the pin check and the unlisted scan | parsed with `tomllib`, every table walked; a branch/tag ref is `<manifest>:<name> ref` drift |
+| 2 | pins carried no repository URL, so a repoint at the same rev passed | `url` per pin in `baseline.json`, compared |
+| 3 | the unlisted scan only read the manifests the pins named | every `Cargo.toml` in the tree; an unknown manifest, and an unparseable one, are drift |
+| 4 | the lock check was a whole-file substring of `rev=<short>#<full>` | the pin's own `[[package]]` block's `source` is compared |
+| 5 | only the first `ARG FIPS_REV=` in the Dockerfile was read | `re.findall`; every stage must carry the full sha |
+
+RED and green output: `evidence/baseline/review-fixes-{red,green}.txt`
+(8 failed / 14 passed before, 22 passed after). Line coverage of
+`check_baseline.py` is **97%**, measured by `tools/baseline/_coverage_driver.py`
+— the checker's tests drive it as a subprocess, so pytest-cov sees no data.
+Docs updated in the same commit.
+
 ## Coverage
 
 **[corrected]** An earlier draft said the suite "does not instrument at 80%".
@@ -132,7 +156,6 @@ a plan; it is a plan, not a claim, and cannot waive the task's acceptance gate.
 
 - Green, isolated host suite, then a fresh coverage measurement.
 - QEMU lane: ANR detection, behavioral tests, connected-VPN reinstall guard.
-- Wire the baseline check into CI.
 - `docs/prta-test-hook-gap.md` records the acceptance hook this repo lacks; the
   harness belongs to `felixfelix-bot/physical-router-test-automation`
   (`lib/phone_exit_apk.py` on `pr/phone-exit-apk-lane`, including a real
