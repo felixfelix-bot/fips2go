@@ -101,4 +101,43 @@ run("channel moved", lambda t: edit(t, "rust-toolchain.toml", 'channel = "1.94.1
 run("sdk moved", lambda t: edit(t, "android/app/build.gradle.kts", "minSdk = 26", "minSdk = 24"))
 run("ndk moved", lambda t: edit(t, "android-env.sh", "android-ndk-r27c", "android-ndk-r28c"))
 
+# --- the second review round's holes ---------------------------------------
+# Each of these is a tree the pre-fix checker called OK. They run here too so
+# the coverage number covers the branches that close them.
+def decoy_second_table(t: Path) -> None:
+    edit(t, "shim/Cargo.toml",
+         'rev = "eb6b539", package = "fips-mesh"', 'rev = "deadbeef", package = "fips-mesh"')
+    append(t, "shim/Cargo.toml",
+           '\n[dev-dependencies.fips]\ngit = "https://github.com/fr34aky/fips"\n'
+           'rev = "eb6b539"\npackage = "fips-mesh"\n')
+
+
+run("decoy in a second table", decoy_second_table)
+run("identical entries in two tables", lambda t: append(
+    t, "shim/Cargo.toml",
+    '\n[dev-dependencies.fips]\ngit = "https://github.com/fr34aky/fips"\n'
+    'rev = "eb6b539"\npackage = "fips-mesh"\n'))
+run("lowercase arg, second stage", lambda t: append(
+    t, "exit-node/Dockerfile", "\nFROM x AS y\narg FIPS_REV=2222\n"))
+run("env fips rev", lambda t: append(
+    t, "exit-node/Dockerfile", "\nFROM x AS y\nENV FIPS_REV=3333\n"))
+run("env pass-through", lambda t: append(
+    t, "exit-node/Dockerfile", "\nENV FIPS_REV=${FIPS_REV}\n"))
+run("package renamed", lambda t: edit(
+    t, "shim/Cargo.toml",
+    'fips-exit-pay = { git = "https://github.com/fr34aky/fips-exit", rev = "05bfd87", '
+    'default-features = false, features = ["headers"] }',
+    'fips-exit-pay = { git = "https://github.com/fr34aky/fips-exit", rev = "05bfd87", '
+    'package = "fips-exit-coins", default-features = false, features = ["headers"] }'))
+run("empty branch on a rev pin", lambda t: edit(
+    t, "shim/Cargo.toml",
+    'fips = { git = "https://github.com/fr34aky/fips", rev = "eb6b539", '
+    'package = "fips-mesh", default-features = false }',
+    'fips = { git = "https://github.com/fr34aky/fips", rev = "eb6b539", branch = "", '
+    'package = "fips-mesh", default-features = false }'))
+run("tag only entry", lambda t: append(
+    t, "smoke/Cargo.toml", '\n[dependencies.tagged]\ngit = "https://e.invalid/t"\ntag = "v1"\n'))
+run("continuation join", lambda t: append(
+    t, "exit-node/Dockerfile", "\nENV FIPS_REV=\\\n    4444\n"))
+
 print("coverage driver done", file=sys.stderr)

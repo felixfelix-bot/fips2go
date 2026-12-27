@@ -375,5 +375,133 @@ class TestDependencyParsingHoles(BaselineCase):
                          + result.stdout + result.stderr)
 
 
+    def test_a_decoy_in_a_second_table_must_not_cover_a_drifted_entry(self) -> None:
+        """A dependency name is not a unique key: two tables can both hold it.
+
+        `git_deps` keyed entries by the bare dependency name, so a
+        `[dev-dependencies.fips]` table appended after `[dependencies]`
+        overwrote the drifted entry. The unlisted scan read the same collapsed
+        dict, the name still looked listed, and the checker exited 0 while the
+        app built `deadbeef`.
+        """
+        path = self.tmp / "shim" / "Cargo.toml"
+        text = path.read_text(encoding="utf-8")
+        old = 'fips = { git = "https://github.com/fr34aky/fips", rev = "eb6b539", package = "fips-mesh", default-features = false }'
+        self.assertIn(old, text, "fixture drifted")
+        path.write_text(
+            text.replace(old, 'fips = { git = "https://github.com/fr34aky/fips", '
+                               'rev = "deadbeef", package = "fips-mesh", default-features = false }')
+            .rstrip("\n")
+            + '\n[dev-dependencies.fips]\n'
+              'git = "https://github.com/fr34aky/fips"\n'
+              'rev = "eb6b539"\n'
+              'package = "fips-mesh"\n',
+            encoding="utf-8")
+        result = self.run_checker()
+        self.assertEqual(result.returncode, 1,
+                         "a decoy in a second table concealed a drifted entry\n"
+                         + result.stdout + result.stderr)
+        self.assertIn("in more than one table", result.stdout)
+        self.assertIn("dev-dependencies.fips", result.stdout)
+
+    def test_two_identical_entries_in_different_tables_are_not_drift(self) -> None:
+        """The duplicate-name rule must not invent a failure.
+
+        A crate can legitimately be both a dependency and a dev-dependency.
+        Only a *disagreeing* duplicate is drift; the same url, rev and
+        package under two tables describes one dependency.
+        """
+        path = self.tmp / "shim" / "Cargo.toml"
+        path.write_text(
+            path.read_text(encoding="utf-8").rstrip("\n")
+            + '\n[dev-dependencies.fips]\n'
+              'git = "https://github.com/fr34aky/fips"\n'
+              'rev = "eb6b539"\n'
+              'package = "fips-mesh"\n',
+            encoding="utf-8")
+        result = self.run_checker()
+        self.assertEqual(result.returncode, 0,
+                         "two identical entries under different tables were drift\n"
+                         + result.stdout + result.stderr)
+
+    def test_a_lowercase_arg_in_a_second_stage_is_drift(self) -> None:
+        """Dockerfile instructions are case-insensitive.
+
+        `dockerfile_revs` matched only an uppercase `ARG`, so `arg FIPS_REV=`
+        in a second stage — which Docker honours exactly like `ARG` — built a
+        second fips at a revision nobody pinned and the check passed.
+        """
+        path = self.tmp / "exit-node" / "Dockerfile"
+        path.write_text(
+            path.read_text(encoding="utf-8").rstrip("\n")
+            + "\nFROM rust:1.94.1-bookworm AS build-other\n"
+              "arg FIPS_REV=2222222222222222222222222222222222222222\n",
+            encoding="utf-8")
+        result = self.run_checker()
+        self.assertEqual(result.returncode, 1,
+                         "a lowercase `arg FIPS_REV=` at another sha was not drift\n"
+                         + result.stdout + result.stderr)
+        self.assertIn("exit-node/Dockerfile FIPS_REV", result.stdout)
+
+    def test_an_env_fips_rev_at_another_sha_is_drift(self) -> None:
+        """`ENV FIPS_REV=` overrides an ARG of the same name at build time.
+
+        The only ARG still carries the pinned full commit, so a checker that
+        reads ARG alone sees one value, the right one, and exits 0 — while the
+        image builds the ENV revision.
+        """
+        path = self.tmp / "exit-node" / "Dockerfile"
+        path.write_text(
+            path.read_text(encoding="utf-8").rstrip("\n")
+            + "\nFROM rust:1.94.1-bookworm AS build-other\n"
+              "ENV FIPS_REV=3333333333333333333333333333333333333333\n",
+            encoding="utf-8")
+        result = self.run_checker()
+        self.assertEqual(result.returncode, 1,
+                         "an `ENV FIPS_REV=` at another sha was not drift\n"
+                         + result.stdout + result.stderr)
+        self.assertIn("exit-node/Dockerfile FIPS_REV", result.stdout)
+
+    def test_a_package_rename_at_the_same_rev_is_drift(self) -> None:
+        """A `package =` rename points at another crate of the same repo.
+
+        `fips-exit-pay = { git = ..., rev = <pinned>, package =
+        "fips-exit-coins" }` has the right url and the right rev in the right
+        repository, so only a comparison of `package` catches it — and the
+        lock lookup exists only for pins that carry both `locks` and
+        `package`.
+        """
+        self.edit("shim/Cargo.toml",
+                  'fips-exit-pay = { git = "https://github.com/fr34aky/fips-exit", '
+                  'rev = "05bfd87", default-features = false, features = ["headers"] }',
+                  'fips-exit-pay = { git = "https://github.com/fr34aky/fips-exit", '
+                  'rev = "05bfd87", package = "fips-exit-coins", '
+                  'default-features = false, features = ["headers"] }')
+        result = self.run_checker()
+        self.assertEqual(result.returncode, 1,
+                         "a `package =` rename at the pinned rev was not drift\n"
+                         + result.stdout + result.stderr)
+        self.assertIn("shim/Cargo.toml:fips-exit-pay package", result.stdout)
+        self.assertIn("fips-exit-coins", result.stdout)
+
+    def test_an_empty_branch_on_a_rev_pinned_entry_is_drift(self) -> None:
+        """`branch = ""` must not read as 'pinned to a rev'.
+
+        `(entry["ref"] or "rev")` maps an empty ref to the string `"rev"`, so
+        a rev-pinned entry carrying an empty `branch` read as clean while the
+        entry no longer says what it pins.
+        """
+        self.edit("shim/Cargo.toml",
+                  'fips = { git = "https://github.com/fr34aky/fips", rev = "eb6b539", '
+                  'package = "fips-mesh", default-features = false }',
+                  'fips = { git = "https://github.com/fr34aky/fips", rev = "eb6b539", '
+                  'branch = "", package = "fips-mesh", default-features = false }')
+        result = self.run_checker()
+        self.assertEqual(result.returncode, 1,
+                         "an empty `branch =` on a rev-pinned entry was not drift\n"
+                         + result.stdout + result.stderr)
+        self.assertIn("shim/Cargo.toml:fips ref", result.stdout)
+
+
 if __name__ == "__main__":
     unittest.main()

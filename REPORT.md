@@ -50,7 +50,7 @@ No wallet or payment semantics are touched.
 | check | command | result |
 |---|---|---|
 | baseline drift | `python3 -I tools/baseline/check_baseline.py` | OK (0 differences) |
-| baseline unit tests | `python3 -I -m unittest discover -s tools/baseline` | 22 passed |
+| baseline unit tests | `python3 -I -m unittest discover -s tools/baseline` | 28 passed |
 | all tooling tests | `python3 -m pytest tools/ -q` | 37 passed |
 | QEMU lane unit tests | `python3 -I -m unittest discover -s tools/qemu` | 15 passed |
 | Rust host suite | `(cd shim && cargo test --locked)` | **355 passed, 1 failed** |
@@ -132,6 +132,25 @@ RED and green output: `evidence/baseline/review-fixes-{red,green}.txt`
 `check_baseline.py` is **97%**, measured by `tools/baseline/_coverage_driver.py`
 — the checker's tests drive it as a subprocess, so pytest-cov sees no data.
 Docs updated in the same commit.
+
+### Four more false-OK holes, closed (review round 2)
+
+A second cross-family review (glm-5.3, published at PR #2) found four more.
+Each was re-derived against the live source before any fix; six tests were
+written first, and five of them fail on the pre-fix checker.
+
+| # | Hole | Now |
+|---|---|---|
+| 6 | `git_deps` keyed entries by the bare dependency name, so a `[dev-dependencies.fips]` decoy overwrote a drifted `[dependencies] fips` — and the unlisted scan read the same collapsed dict | entries keyed by **table path**; `duplicate_conflicts()` reports a name in more than one table unless every occurrence is identical |
+| 7 | `dockerfile_revs` matched only uppercase `ARG FIPS_REV=`, so a lowercase second stage and an `ENV FIPS_REV=` that overrides the ARG were invisible | case-insensitive, covers `ENV` as well as `ARG`, folds continuations, skips a `$FIPS_REV` pass-through; an empty result is drift, not a pass |
+| 8 | `package =` was never compared: a repoint to another crate of the same repo at the same rev passed, and the lock lookup only covers pins carrying both `locks` and `package` (two of nine) | `package` recorded in each entry and compared, defaulting to the dependency name |
+| 9 | `(entry["ref"] or "rev")` mapped `branch = ""` to the string `"rev"`, so an empty ref read as a rev pin | `branch`/`tag` recorded when the key is present; `None` compared explicitly |
+
+RED `5 failed, 23 passed` (the sixth new test is a negative guard: two
+identical entries must stay exit 0); green `tools/baseline/` 28 passed,
+`tools/` 43 passed, coverage 97% (181 statements, 5 missed).
+`evidence/baseline/review-round2-{red,green}.txt`. Docs updated in the same
+commit.
 
 ## Coverage
 

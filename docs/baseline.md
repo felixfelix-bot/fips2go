@@ -29,7 +29,27 @@ walked (`[dependencies]`, `[dev-dependencies]`, `[build-dependencies]`,
 `[patch.*]`, `[workspace.dependencies]`, target-specific tables), so an entry
 under any of them is seen. An entry pinned by `branch` or `tag` is reported as
 drift (`<manifest>:<name> ref`) rather than dismissed as "not a git dep": a
-moving ref is not a revision a build can be reproduced from.
+moving ref is not a revision a build can be reproduced from. That includes an
+empty ref — `branch = ""` is an entry that says it pins a branch and names
+none, and it used to read as `rev` through `entry["ref"] or "rev"`.
+
+Entries are keyed by **table path** (`dependencies.fips`,
+`dev-dependencies.fips`), not by the bare dependency name. A name is not unique
+across a manifest, and keying by it let a later table overwrite an earlier one:
+a `[dev-dependencies.fips]` appended after a drifted `[dependencies] fips`
+replaced the entry the app actually builds, the name still read as listed, and
+the checker exited 0 while the build compiled the other revision. A name that
+appears in more than one table is drift (`<manifest>:<name> in more than one
+table`) unless every occurrence is identical — the same crate as both a
+dependency and a dev-dependency at the same url, rev and package is one
+dependency, and reporting that would be a false failure.
+
+The `package =` key is compared too (`<manifest>:<name> package`, defaulting to
+the dependency name, which is what Cargo resolves when the key is absent). The
+repository alone does not say which crate an entry builds: `fips-exit-pay =
+{ git = ..., rev = <pinned>, package = "fips-exit-coins" }` has the right url
+at the right rev, and the lock check only reaches pins that carry both `locks`
+and `package`, so the rename is seen nowhere else.
 
 A manifest that does not parse is itself drift (exit 1, `DRIFT Cargo.toml
 unreadable`), never a pass: the dependencies it holds are unread.
@@ -56,7 +76,15 @@ pin's own block was gone.
 
 `ARG FIPS_REV=` is matched with `re.findall`, not `re.search`: every stage
 that sets it must carry the pin's full commit, because a later stage at
-another revision builds a second fips nobody pinned.
+another revision builds a second fips nobody pinned. The match is
+case-insensitive — Dockerfile *instructions* are, so `arg FIPS_REV=` in a
+second stage was honoured by the build and invisible to the check — and it
+covers **`ENV FIPS_REV=` as well as `ARG`**: an ENV of the same name overrides
+an ARG at build time, so it decides which fips the image compiles. A
+pass-through (`ENV FIPS_REV=$FIPS_REV`) sets nothing new and is not compared;
+line continuations are folded first, so a value split across lines is read
+rather than seen as absent. Every value found must equal the pin's full sha,
+and a Dockerfile that sets `FIPS_REV` nowhere is drift, never a pass.
 
 ## Why it exists
 
@@ -80,10 +108,12 @@ refreshed.
 
 | Field | Read from | Fails when |
 |---|---|---|
-| `fips` rev | `shim/Cargo.toml`, `smoke/Cargo.toml` | the two manifests disagree, or the entry is pinned to a branch/tag |
+| `fips` rev | `shim/Cargo.toml`, `smoke/Cargo.toml` | the two manifests disagree, or the entry is pinned to a branch/tag (an empty `branch = ""` counts) |
 | pin URL | every manifest that names the pin | a pin points at another repository at the same revision |
 | `fips` locked | `shim/Cargo.lock`, `smoke/Cargo.lock` | the pin's own `[[package]]` block is missing, or its `source` is not `git+<url>?rev=<short>#<full>` (a manifest was bumped and the lock was not: `cargo update -p fips-mesh`) |
-| `FIPS_REV` | `exit-node/Dockerfile` | **any** stage's `ARG FIPS_REV=` is not the full commit the lock resolved (GitHub serves no fetch by short hash) |
+| `FIPS_REV` | `exit-node/Dockerfile` | **any** stage's `ARG FIPS_REV=` **or `ENV FIPS_REV=`**, in any letter case, is not the full commit the lock resolved (GitHub serves no fetch by short hash); or the file sets it nowhere |
+| `package` rename | every manifest that names the pin | a dependency is repointed at another crate of the same repository at the same revision |
+| Duplicate name across tables | every manifest the tree contains | the same dependency name is declared in two tables with different url, rev, ref or package — the later table used to overwrite the earlier, hiding the entry the build resolves |
 | `fips-exit-*`, `pubdom-*` revs | `shim/Cargo.toml` (+ lock for the ones that resolve there) | a pin moved on one crate of a shared revision |
 | Unlisted manifest | every `Cargo.toml` in the tree | a manifest appears that no pin names — a new workspace member is never assumed clean |
 | Unlisted git dependency | every manifest the tree contains | a `git = ...` crate appears that no pin claims — a new dependency would otherwise build unpinned code and read as "no drift" |
@@ -102,9 +132,12 @@ the rev in both manifests, both lockfiles, and the Dockerfile, and then
 `baseline.json`'s `pins.fips` — including its `url`, which is compared too.
 A pin's `package` is the crate name the lock resolves, which is not always the
 dependency name (`shim` renames `fips-mesh` to `fips`); a pin with `locks` and
-no `package` cannot be located in a lockfile and is drift. Run the checker
-after: a refresh that missed a place shows up as a drift against the value you
-just wrote.
+no `package` cannot be located in a lockfile and is drift. The same key is
+compared in the manifest, where an absent `package` means the dependency name:
+bumping it is a change to *which crate* the build compiles, not to which
+revision, so it belongs in the same commit as the entry that moved. Run the
+checker after: a refresh that missed a place shows up as a drift against the
+value you just wrote.
 
 The measured values carry the date and the machine they were measured on,
 because the toolchain half of a baseline is a property of a machine as much

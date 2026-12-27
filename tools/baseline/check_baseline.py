@@ -70,12 +70,20 @@ def read(root: Path, rel: str) -> str:
 
 
 def git_deps(root: Path, rel: str) -> dict[str, dict]:
-    """Every git dependency in a Cargo.toml, by the crate's dependency name.
+    """Every git dependency in a Cargo.toml, keyed by its TABLE PATH.
 
     Parsed as TOML, so a `[dependencies.x]` sub-table, key order, an
     uppercase rev, and a `branch =`/`tag =` ref are all seen. Each entry is
-    ``{"url": ..., "rev": ..., "ref": ...}``; ``rev`` is None when the entry
-    pins a branch or a tag instead of a commit.
+    ``{"name", "table", "url", "rev", "ref", "package"}``; ``rev`` is None
+    when the entry pins a branch or a tag instead of a commit.
+
+    Keyed by table path (``dependencies.fips``, ``dev-dependencies.fips``),
+    not by the bare dependency name: Cargo resolves one name per table, so
+    the same name can legitimately appear under `[dependencies]` and
+    `[dev-dependencies]` pointing at different revisions. Keying by name let
+    a later table overwrite an earlier one, and the overwritten entry — the
+    one the app actually builds — then read as pinned (see
+    `duplicate_conflicts`).
 
     Every table in the document is walked, not the three that normally hold
     dependencies: a `git =` entry under `[patch.*]`, `[workspace.dependencies]`
@@ -88,21 +96,56 @@ def git_deps(root: Path, rel: str) -> dict[str, dict]:
         raise UnreadableManifest(f"{rel}: {exc}") from exc
     found: dict[str, dict] = {}
 
-    def walk(node: dict) -> None:
+    def walk(node: dict, path: tuple[str, ...]) -> None:
         for key, value in node.items():
             if not isinstance(value, dict):
                 continue
+            table = path + (key,)
             if isinstance(value.get("git"), str):
-                found[key] = {
+                # `branch`/`tag` are recorded when the KEY is present, not
+                # when it is truthy: `branch = ""` is an entry that says it
+                # pins a branch and names none, which is not a rev pin.
+                if "branch" in value:
+                    ref = value["branch"]
+                elif "tag" in value:
+                    ref = value["tag"]
+                else:
+                    ref = None
+                found[".".join(table)] = {
+                    "name": key,
+                    "table": ".".join(table),
                     "url": value["git"],
                     "rev": value.get("rev"),
-                    "ref": value.get("branch") or value.get("tag"),
+                    "ref": ref,
+                    "package": value.get("package"),
                 }
             else:
-                walk(value)
+                walk(value, table)
 
-    walk(manifest)
+    walk(manifest, ())
     return found
+
+
+def duplicate_conflicts(deps: dict[str, dict]) -> dict[str, list[str]]:
+    """Names defined in more than one table that do not agree.
+
+    A name in two tables is only a problem when the tables disagree: the
+    same crate listed as both a dependency and a dev-dependency at the same
+    url, rev and package is one dependency. Two definitions that differ are
+    drift, because which one the build resolves is no longer a property of
+    the pin.
+    """
+    by_name: dict[str, list[dict]] = {}
+    for spec in deps.values():
+        by_name.setdefault(spec["name"], []).append(spec)
+    conflicts = {}
+    for name, specs in by_name.items():
+        if len(specs) < 2:
+            continue
+        fingerprints = {(s["url"], s["rev"], s["ref"], s["package"]) for s in specs}
+        if len(fingerprints) > 1:
+            conflicts[name] = sorted(s["table"] for s in specs)
+    return conflicts
 
 
 def manifests_in(root: Path) -> list[str]:
@@ -141,8 +184,33 @@ def lock_source(text: str, package: str) -> str | None:
 
 
 def dockerfile_revs(text: str) -> list[str]:
-    """Every ``ARG FIPS_REV=`` value in a Dockerfile, in order."""
-    return re.findall(r"^\s*ARG\s+FIPS_REV=(?P<rev>\S+)", text, re.M)
+    """Every ``FIPS_REV`` value a Dockerfile sets, by ARG or ENV, in order.
+
+    Dockerfile *instructions* are case-insensitive, so `arg` and `ARG` are
+    the same instruction and were both honoured by the build; matching only
+    the uppercase form left a lowercase second stage unread. `ENV FIPS_REV=`
+    is read too: an ENV of the same name overrides an ARG at build time, so
+    it decides which fips the image compiles.
+
+    Continuations are folded first: `ENV FIPS_REV=\\\n  <sha>` is the same
+    instruction as the one-line form, and a value split across lines would
+    otherwise be read as absent. Every value found is returned — the caller
+    decides that all of them must agree, and an empty list is never a pass.
+    """
+    folded = re.sub(r"\\\r?\n[ \t]*", " ", text)
+    pattern = re.compile(
+        r"^[ \t]*(?:ARG|ENV)[ \t]+(?:FIPS_REV=(?P<inline>\S+)|"
+        r"(?P<named>FIPS_REV\b)[ \t]+(?P<assigned>\S+))",
+        re.M | re.I)
+    revs = []
+    for match in pattern.finditer(folded):
+        value = match.group("inline") or match.group("assigned")
+        # `ENV FIPS_REV=$FIPS_REV` passes the ARG through and sets nothing
+        # new; comparing it to the pin would report drift on a correct file.
+        if value.startswith("$"):
+            continue
+        revs.append(value)
+    return revs
 
 
 def abis_from(root: Path, rel: str) -> list[str]:
@@ -175,17 +243,43 @@ def check(root: Path, baseline: dict) -> list[Drift]:
     for name, pin in baseline["pins"].items():
         for manifest in pin["manifests"]:
             deps = git_deps(root, manifest)
-            entry = deps.get(name)
+            # Entries are keyed by table path, so a pin is looked up by name
+            # across the tables. Two entries that agree are one dependency
+            # (a crate can be both a dependency and a dev-dependency); two
+            # that disagree are reported once, as the ambiguity they are,
+            # and not as four field differences against an entry the checker
+            # cannot say the build resolves.
+            matching = [spec for spec in deps.values() if spec["name"] == name]
+            if name in duplicate_conflicts(deps):
+                # Reported once, by the unlisted scan below, which covers
+                # pinned and unpinned names alike. Here it is only a reason
+                # not to compare the four fields: there is no single entry
+                # to compare them against.
+                continue
+            entry = matching[0] if matching else None
             expect(f"{manifest}:{name}", pin["rev"], entry["rev"] if entry else None)
             # A `branch =` or `tag =` ref moves, so it is drift and said so as
             # drift: "pinned to a branch" and "not a git dependency" are
-            # different facts and only the first is true here.
+            # different facts and only the first is true here. A rev pin is
+            # the entry whose ref is absent, compared as `None` and not
+            # through `or`: an empty `branch = ""` used to read as the string
+            # "rev" and pass while the entry no longer pinned a commit.
             expect(f"{manifest}:{name} ref", "rev",
-                   (entry["ref"] or "rev") if entry else None)
+                   "rev" if entry is not None and entry["ref"] is None
+                   else (entry["ref"] if entry else None))
             # The revision alone does not say which repository it is in: a pin
             # repointed to another repo at the same sha reads as unchanged.
             expect(f"{manifest}:{name} url", pin.get("url"),
                    entry["url"] if entry else None)
+            # Nor does the repository: `package =` renames the crate the entry
+            # actually builds, so the same repo at the same rev can carry a
+            # different crate. Compared with the dependency name as the
+            # default, because that is what Cargo resolves when `package` is
+            # absent. The lock check below only reaches pins that carry both
+            # `locks` and `package`, so this is the only place the rename is
+            # seen for the seven that carry neither.
+            expect(f"{manifest}:{name} package", pin.get("package") or name,
+                   (entry["package"] or name) if entry else None)
 
         # The same pin must appear in every lockfile that resolves it, and
         # must have resolved to the commit we expect: a bumped Cargo.toml
@@ -218,6 +312,10 @@ def check(root: Path, baseline: dict) -> list[Drift]:
         # builds a second fips nobody pinned.
         if "dockerfile_arg" in pin:
             revs = dockerfile_revs(read(root, pin["dockerfile_arg"]))
+            # `revs or None`: a Dockerfile that sets FIPS_REV nowhere is drift,
+            # not a pass. An empty list must never compare equal to a
+            # non-empty expectation, and it must never be reported as "no
+            # drift" either — the value the check exists for is absent.
             expect(f"{pin['dockerfile_arg']} FIPS_REV", pin["full"],
                    revs[0] if len(revs) == 1 else revs or None)
 
@@ -236,8 +334,22 @@ def check(root: Path, baseline: dict) -> list[Drift]:
             expect(f"{manifest}:unlisted manifest", [], [manifest])
             continue
         listed = {name for name, pin in baseline["pins"].items() if manifest in pin["manifests"]}
-        found = {name: spec for name, spec in git_deps(root, manifest).items() if name not in listed}
+        deps = git_deps(root, manifest)
+        # Entries are keyed by table path, so the filter is on the entry's
+        # name and the report names the entry by the path it was found at: a
+        # dependency the baseline does not claim is unlisted wherever it is
+        # declared, and a listed name under a second table is no longer
+        # silently absorbed by the first.
+        found = {table: spec for table, spec in deps.items() if spec["name"] not in listed}
         expect(f"{manifest}:unlisted git dependency", [], sorted(found))
+        # The same name in two tables that disagree is drift even when the
+        # name is pinned: without this, a decoy in a second table hid the
+        # drifted entry the build actually resolves, and the tree passed.
+        # Reported once per name, by table path — not as four bogus field
+        # differences against an entry the checker cannot say is the one
+        # the build resolves.
+        for name, tables in duplicate_conflicts(deps).items():
+            expect(f"{manifest}:{name} in more than one table", [], tables)
 
     # --- the ABI list in all three places, and only those ---------------
     for rel in baseline["abi_sources"]:

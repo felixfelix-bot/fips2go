@@ -104,3 +104,37 @@ Evidence: `evidence/baseline/review-fixes-{red,green}.txt`. Docs updated in
 the same commit: `docs/baseline.md` (TOML parsing, per-pin URL, every
 manifest known, block-scoped lock check), `docs/coverage-plan.md` (test
 count 14 -> 22).
+
+## Review round 2 (second cross-family review, PR #2)
+
+A second independent review (glm-5.3, at PR #2) found four more false-OK holes;
+each was re-derived against the live source by the manager before any fix. Six
+tests written first (five drift cases plus one negative guard that must stay
+exit 0), run against the pre-fix checker: `5 failed, 23 passed` — saved to
+`evidence/baseline/review-round2-red.txt`.
+
+1. **[BLOCKER] duplicate dependency name collapsed across tables.**
+   `git_deps` keyed entries by the bare dependency name, so a later table
+   overwrote an earlier one: `[dependencies] fips` at `deadbeef` plus a
+   `[dev-dependencies.fips]` decoy at `eb6b539` read as pinned, and the
+   unlisted scan read the same collapsed dict. Entries are now keyed by
+   **table path** (`dependencies.fips`), and `duplicate_conflicts()` reports a
+   name declared in more than one table as drift **unless every occurrence is
+   identical** — two identical entries must stay exit 0, so the rule cannot
+   invent a failure.
+2. **[HIGH] Dockerfile check missed case and ENV.** `dockerfile_revs` matched
+   only uppercase `ARG`. Now case-insensitive, covers `ENV FIPS_REV=` (which
+   overrides an ARG at build time), folds line continuations, skips a
+   pass-through `$FIPS_REV`, and an empty result is drift rather than a pass.
+3. **[MEDIUM] `package =` not compared.** `git_deps` now records `package` and
+   the pin loop compares `<manifest>:<name> package`, defaulting to the
+   dependency name (what Cargo resolves when the key is absent), so a repoint
+   to another crate of the same repo at the same rev is drift.
+4. **[LOW] `(entry["ref"] or "rev")` hid an empty ref.** `branch = ""` read as
+   the string `"rev"`. `git_deps` now records `branch`/`tag` when the key is
+   present (not when truthy) and the loop compares `None` explicitly.
+
+Green: `tools/baseline/` 28 passed, `tools/` 43 passed, `python3 -I
+tools/baseline/check_baseline.py` exit 0. Coverage of `check_baseline.py` 97%
+(181 stmts, 5 miss). Evidence: `evidence/baseline/review-round2-{red,green}.txt`.
+Docs updated in the same commit: `docs/baseline.md`.
