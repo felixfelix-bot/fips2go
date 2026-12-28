@@ -14,6 +14,7 @@ use std::time::Duration;
 use crate::SocketProtect;
 use crate::config::ShimConfig;
 use crate::control::Control;
+use crate::tollgate::{MintPolicy, Protocol, TollgatePolicy};
 use fips::control::read_handle::ControlReadHandle;
 use crate::dns::DnsProxy;
 use crate::forward::Forwarder;
@@ -1394,6 +1395,12 @@ pub fn shop_json(
             .ok()
             .map(|key| key.to_bytes()),
         certificates: &certificates,
+        policy: std::cell::RefCell::new(TollgatePolicy::new(
+            Protocol::Fips,
+            &npub,
+            MintPolicy::Any,
+            100_000,
+        )),
     };
     let string = |field: &str| params[field].as_str().unwrap_or_default().to_string();
     let done: Result<serde_json::Value, Stop> = match action {

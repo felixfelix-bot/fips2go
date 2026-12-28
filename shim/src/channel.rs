@@ -36,6 +36,7 @@ use serde_json::{Value, json};
 
 use crate::shop::{Answer, Failed, Shop, Stop, TRIES, code_of, failed, refusal, text, tokens_shown, waiting};
 use crate::tokens;
+use crate::tollgate::{MintPolicy, Protocol, TollgatePolicy};
 
 /// How long a channel lasts where nothing else is said, in hours: the exit
 /// closes one at half its life, twelve hours at the most.
@@ -1619,6 +1620,12 @@ mod tests {
             pace: Duration::ZERO,
             exit: Some(key_of(7)),
             certificates,
+            policy: std::cell::RefCell::new(TollgatePolicy::new(
+                Protocol::Fips,
+                npub,
+                MintPolicy::Any,
+                100_000,
+            )),
         };
         let journal = Journal::at(Some(&at.join("channels").display().to_string()), &|_| None);
         run(&Payer { shop: &shop, journal })

@@ -42,6 +42,7 @@ use fips_exit_proto as proto;
 use serde_json::{Value, json};
 
 use crate::tokens;
+use crate::tollgate::{Intent, MintPolicy, Protocol, TollgatePolicy};
 
 /// The terms' format this app knows.
 const TERMS: u64 = 1;
@@ -551,6 +552,8 @@ pub struct Shop<'a> {
     /// not yet checked, and how many relays answered, of how many were asked
     /// ([`crate::tokens::certificates`]).
     pub certificates: &'a dyn Fn(u64) -> (Vec<Value>, usize, usize),
+    /// TollGate policy gate for package purchases.
+    pub policy: std::cell::RefCell<TollgatePolicy>,
 }
 
 /// What a purchase asks of tokens (fips-exit's docs/reputation.md, *At
@@ -1603,6 +1606,12 @@ pub(crate) mod tests {
             pace: Duration::ZERO,
             exit: None,
             certificates: &no_relays,
+            policy: std::cell::RefCell::new(TollgatePolicy::new(
+                Protocol::Fips,
+                NPUB,
+                MintPolicy::Any,
+                100_000,
+            )),
         };
         let out = run(&shop, &exit);
         assert!(
@@ -2146,6 +2155,12 @@ pub(crate) mod tests {
             pace: Duration::ZERO,
             exit: None,
             certificates: &no_relays,
+            policy: std::cell::RefCell::new(TollgatePolicy::new(
+                Protocol::Fips,
+                NPUB,
+                MintPolicy::Any,
+                100_000,
+            )),
         };
         let stop = shop.order(ORDER, true).unwrap_err();
         assert!(stop.said.contains("asks for 1600 sat"), "{}", stop.said);
@@ -2328,6 +2343,12 @@ pub(crate) mod tests {
                         pace: Duration::ZERO,
                         exit: None,
                         certificates: &no_relays,
+                        policy: std::cell::RefCell::new(TollgatePolicy::new(
+                            Protocol::Fips,
+                            NPUB,
+                            MintPolicy::Any,
+                            100_000,
+                        )),
                     };
                     shop.order(ORDER, true).unwrap();
                 });
@@ -2416,6 +2437,12 @@ pub(crate) mod tests {
             pace: Duration::ZERO,
             exit: None,
             certificates: &no_relays,
+            policy: std::cell::RefCell::new(TollgatePolicy::new(
+                Protocol::Fips,
+                "npub1topped",
+                MintPolicy::Any,
+                100_000,
+            )),
         };
         shop.bought(&bought);
         assert!(
@@ -2466,6 +2493,12 @@ pub(crate) mod tests {
             pace: Duration::ZERO,
             exit: Some(key_of(7)),
             certificates: &certificates,
+            policy: std::cell::RefCell::new(TollgatePolicy::new(
+                Protocol::Fips,
+                NPUB,
+                MintPolicy::Any,
+                100_000,
+            )),
         };
         run(&shop)
     }
