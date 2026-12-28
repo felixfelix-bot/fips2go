@@ -31,7 +31,10 @@ class HostsActivity : AppCompatActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_hosts)
-        findViewById<MaterialToolbar>(R.id.toolbar).setNavigationOnClickListener { finish() }
+        findViewById<MaterialToolbar>(R.id.toolbar).apply {
+            setNavigationOnClickListener { finish() }
+            InfoTips.onToolbar(this, getString(R.string.hosts_intro))
+        }
 
         findViewById<MaterialButton>(R.id.host_add).setOnClickListener { add() }
         findViewById<EditText>(R.id.host_npub).setOnEditorActionListener { _, action, _ ->
@@ -41,7 +44,7 @@ class HostsActivity : AppCompatActivity() {
         findViewById<MaterialButton>(R.id.sync_save).setOnClickListener { saveSync() }
         findViewById<MaterialButton>(R.id.sync_now).setOnClickListener {
             if (!HostsSync.syncNow(this)) {
-                Ui.snack(it, "Connect first — names sync while fips2go is connected")
+                Ui.snack(it, getString(R.string.sync_connect_first))
             }
         }
         findViewById<MaterialSwitch>(R.id.sync_enabled).setOnCheckedChangeListener { _, on ->
@@ -53,6 +56,7 @@ class HostsActivity : AppCompatActivity() {
         }
         loadSync()
         render()
+        InfoTips.attach(findViewById(android.R.id.content))
     }
 
     override fun onResume() {
@@ -98,8 +102,8 @@ class HostsActivity : AppCompatActivity() {
         val own = runCatching { org.json.JSONObject(FipsNative.status()).optString("npub") }.getOrNull()
         fromLayout.error = when {
             !enabled -> null
-            from == null -> "Enter the node's npub, or a name from your list"
-            from == own -> "That is this device"
+            from == null -> getString(R.string.sync_from_error_missing)
+            from == own -> getString(R.string.sync_from_error_self)
             else -> null
         }
         portLayout.error = if (port == null || port !in 1..65535) "1–65535" else null
@@ -122,10 +126,12 @@ class HostsActivity : AppCompatActivity() {
         )
         Ui.snack(
             fromLayout,
-            if (enabled && FipsVpnService.tunnelActive) "Saved — syncing"
-            else if (enabled) "Saved — syncs once fips2go is connected" else if (HostsStore.loadSynced(this) != null) {
-                "Sync off — synced names removed"
-            } else "Sync off",
+            getString(
+                if (enabled && FipsVpnService.tunnelActive) R.string.sync_saved_syncing
+                else if (enabled) R.string.sync_saved_when_connected else if (HostsStore.loadSynced(this) != null) {
+                    R.string.sync_off_removed
+                } else R.string.sync_off
+            ),
         )
     }
 
@@ -142,33 +148,42 @@ class HostsActivity : AppCompatActivity() {
             return
         }
         text.visibility = View.VISIBLE
-        // "just now" / "5 minutes ago" / "in 59 minutes", mid-sentence.
-        fun ago(t: Long): String {
-            val now = System.currentTimeMillis()
-            if (kotlin.math.abs(now - t) < DateUtils.MINUTE_IN_MILLIS) return "just now"
-            return DateUtils.getRelativeTimeSpanString(t, now, DateUtils.MINUTE_IN_MILLIS)
+        val now = System.currentTimeMillis()
+        // "just now" / "5 minutes ago", or ahead "in a moment" / "in 59 minutes", mid-sentence.
+        // A time on the wrong side of now (the clock was set back) counts as now.
+        fun ago(t: Long, ahead: Boolean = false): String {
+            val at = if (ahead) maxOf(t, now) else minOf(t, now)
+            if (kotlin.math.abs(at - now) < DateUtils.MINUTE_IN_MILLIS) {
+                return getString(if (ahead) R.string.sync_in_a_moment else R.string.sync_just_now)
+            }
+            return DateUtils.getRelativeTimeSpanString(at, now, DateUtils.MINUTE_IN_MILLIS)
                 .toString().replaceFirstChar { it.lowercase() }
         }
         text.text = buildString {
             when {
-                st.running -> append("Syncing…")
+                st.running -> append(getString(R.string.sync_status_running))
                 st.lastSuccess > 0 -> {
-                    append("Last synced ${ago(st.lastSuccess)}: ${st.received} names")
-                    if (st.skipped > 0) append(" (${st.skipped} invalid left out)")
-                    append(".")
+                    val names = resources.getQuantityString(R.plurals.sync_status_names, st.received, st.received)
+                    append(
+                        if (st.skipped > 0) getString(
+                            R.string.sync_status_last_skipped, ago(st.lastSuccess), names,
+                            resources.getQuantityString(R.plurals.sync_status_skipped, st.skipped, st.skipped),
+                        ) else getString(R.string.sync_status_last, ago(st.lastSuccess), names)
+                    )
                 }
-                st.lastAttempt == 0L && st.error == null -> append("Not synced yet.")
+                st.lastAttempt == 0L && st.error == null -> append(getString(R.string.sync_status_never))
             }
             st.error?.let {
                 if (isNotEmpty()) append("\n")
                 append(it)
             }
             if (st.chain.isNotEmpty() && st.lastSuccess > 0) {
-                append("\nNames come from: ")
-                append(chainText(st.chain, st.chainConfirmed))
+                append("\n")
+                append(getString(R.string.sync_status_chain, chainText(st.chain, st.chainConfirmed)))
             }
-            if (!st.running && st.nextAttempt > System.currentTimeMillis() && FipsVpnService.tunnelActive) {
-                append("\nNext sync ${ago(st.nextAttempt)}.")
+            if (!st.running && st.nextAttempt > now && FipsVpnService.tunnelActive) {
+                append("\n")
+                append(getString(R.string.sync_status_next, ago(st.nextAttempt, ahead = true)))
             }
         }
     }
@@ -179,12 +194,12 @@ class HostsActivity : AppCompatActivity() {
         val shown = chain.reversed().mapIndexed { i, npub ->
             val label = names[npub] ?: shortNpub(npub)
             when {
-                i == 0 && confirmed -> "$label (master node)"
+                i == 0 && confirmed -> getString(R.string.sync_chain_master, label)
                 i == 0 && chain.size > 1 -> "… › $label"
                 else -> label
             }
         }
-        return (shown + "this device").joinToString(" › ")
+        return (shown + getString(R.string.sync_chain_this_device)).joinToString(" › ")
     }
 
     private fun add() {
@@ -197,11 +212,13 @@ class HostsActivity : AppCompatActivity() {
         val npub = HostsStore.normalizeNpub(npubField.text.toString())
         val current = HostsStore.load(this)
         val replacing = current.any { it.name == name }
-        nameLayout.error = HostsStore.nameError(name)
-            ?: "At most ${HostsStore.MAX_HOSTS} names".takeIf {
+        nameLayout.error = HostsStore.nameError(name)?.let { getString(it) }
+            ?: resources.getQuantityString(
+                R.plurals.hosts_error_too_many, HostsStore.MAX_HOSTS, HostsStore.MAX_HOSTS,
+            ).takeIf {
                 !replacing && current.size >= HostsStore.MAX_HOSTS
             }
-        npubLayout.error = if (npub == null) "Not an npub — expected npub1…" else null
+        npubLayout.error = if (npub == null) getString(R.string.hosts_error_npub) else null
         if (nameLayout.error != null || npub == null) return
 
         val entry = HostsStore.Host(name, npub)
@@ -211,14 +228,14 @@ class HostsActivity : AppCompatActivity() {
         nameField.setText("")
         npubField.setText("")
         nameField.requestFocus()
-        if (replacing) Ui.snack(nameField, "$name.fips now points to ${shortNpub(npub)}")
+        if (replacing) Ui.snack(nameField, getString(R.string.hosts_repointed, name, shortNpub(npub)))
         render()
     }
 
     /** False (with a message) when the file could not be written. */
     private fun store(hosts: List<HostsStore.Host>): Boolean {
         val failure = runCatching { HostsStore.save(this, hosts) }.exceptionOrNull() ?: return true
-        Ui.snack(findViewById(R.id.host_list), "Could not save: ${failure.message}", long = true)
+        Ui.snack(findViewById(R.id.host_list), getString(R.string.hosts_error_save, failure.message), long = true)
         return false
     }
 
@@ -239,7 +256,7 @@ class HostsActivity : AppCompatActivity() {
             row.findViewById<TextView>(R.id.host_row_name).text =
                 // The synced entry comes later in the file, so it is what resolves.
                 if (syncedByName[host.name]?.let { it != host.npub } == true) {
-                    "$fqdn · overridden by sync"
+                    getString(R.string.hosts_overridden_by_sync, fqdn)
                 } else fqdn
             row.findViewById<TextView>(R.id.host_row_npub).text = host.npub
             row.setOnClickListener {
@@ -247,10 +264,12 @@ class HostsActivity : AppCompatActivity() {
                 findViewById<EditText>(R.id.host_npub).setText(host.npub)
             }
             val copy = row.findViewById<MaterialButton>(R.id.host_copy)
-            copy.contentDescription = "Copy $fqdn"
-            copy.setOnClickListener { Ui.copy(row, "fips name", fqdn, "$fqdn copied") }
+            copy.contentDescription = getString(R.string.hosts_copy_name, fqdn)
+            copy.setOnClickListener {
+                Ui.copy(row, getString(R.string.hosts_clip_label), fqdn, getString(R.string.hosts_copied, fqdn))
+            }
             val remove = row.findViewById<MaterialButton>(R.id.host_remove)
-            remove.contentDescription = "Remove $fqdn"
+            remove.contentDescription = getString(R.string.hosts_remove_name, fqdn)
             remove.setOnClickListener {
                 if (store(HostsStore.load(this).filter { it.name != host.name })) render()
             }
@@ -272,14 +291,16 @@ class HostsActivity : AppCompatActivity() {
             row.isClickable = false
             row.background = null
             val copy = row.findViewById<MaterialButton>(R.id.host_copy)
-            copy.contentDescription = "Copy $fqdn"
-            copy.setOnClickListener { Ui.copy(row, "fips name", fqdn, "$fqdn copied") }
+            copy.contentDescription = getString(R.string.hosts_copy_name, fqdn)
+            copy.setOnClickListener {
+                Ui.copy(row, getString(R.string.hosts_clip_label), fqdn, getString(R.string.hosts_copied, fqdn))
+            }
             row.findViewById<View>(R.id.host_remove).visibility = View.GONE
             syncedList.addView(row)
         }
         findViewById<MaterialButton>(R.id.synced_show_all).apply {
             visibility = if (shown.size < synced.size) View.VISIBLE else View.GONE
-            text = "Show all ${synced.size}"
+            text = getString(R.string.hosts_show_all, synced.size)
         }
     }
 

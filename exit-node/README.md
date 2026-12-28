@@ -98,19 +98,27 @@ says so on Nostr, so the app can list it (Internet route → *Find exit nodes*):
   Anything else stops the exit at start, like a bad relay. It is your word
   and nothing checks it. The app shows it beside the exit, as yours, and
   can look for exits in one country.
+- **`ADVERT_UPLINK_MBIT`** (optional) says how fast the exit's uplink is,
+  in Mbit/s, 1 to 100000, as fips-exit's `UPLINK_MBIT` does. Anything else
+  stops the exit at start. It is your word too: the app shows it in the
+  exit's (i) as its bandwidth, under *Self-reported, unverified*. fips-exit
+  also says how much of the last 30 days its exit was up, from its own
+  hourly runs; this container does not measure that.
 - **Relays**: at least one. `default` is where the app looks unless its
   user changed that: a relay on the mesh
   (`ws://npub1lx2m36mtzpvae7caw6tphqzhuyufg82y63p8lvd8n6nvkdkw0thq08hdpz.fips`)
-  and six public ones (`nos.lol`, `offchain.pub`, `relay.snort.social`,
-  `relay.nostr.net`, `nostr.bitcoiner.social`, `relay.primal.net`); it
-  changes with releases. Beside it, or instead: `wss://…` for public relays, and
+  and five public ones (`nos.lol`, `relay.snort.social`, `relay.nostr.net`,
+  `nostr.bitcoiner.social`, `relay.primal.net`); it changes with releases. Beside it, or instead: `wss://…` for public relays, and
   `ws://<npub>.fips[:port]` for a relay on a fips node — the one kind a phone
   with no internet of its own can still read. Twelve in all. The phone looks
   on the mesh relays set in its Settings (that one by default), and on
   public relays only while it is online.
 - Published at start and every `ADVERT_INTERVAL` (default 3600 s), valid for
   three intervals: an exit that is switched off disappears from the lists by
-  itself. A relay that is down is logged, not fatal.
+  itself. A relay that is down is logged, not fatal. The relays are asked at
+  once, and each has 30 s for all of it, so a slow one delays no other; each
+  of a relay's addresses gets 10 s of that at most, so a dead IPv6 one leaves
+  its IPv4 one time.
 - What it reveals: that this npub runs an exit, its name, note and country
   if you set them, and — to the relays you publish on — the exit's address
   when it connects to them. It does not contain the exit's IP address or
@@ -123,11 +131,56 @@ says so on Nostr, so the app can list it (Internet route → *Find exit nodes*):
   only, and the container's own network namespace on a Docker bridge would
   keep multicast off the LAN anyway. For an exit found on its Wi-Fi, run
   fips-exit on the host.
+- **`/data/operator.json`** is read no more. Built from `main` for a few
+  days in December 2026, never in a release, `advert.py operator` named the
+  exit's operator by their own key and signature; it was taken out again,
+  as in fips-exit 0.9.0, and [Run by an organization](#run-by-an-organization)
+  took its place. Delete the file
+  (`docker compose exec fips-exit rm /data/operator.json`); until the date
+  you signed for, whoever holds the exit's key could put that signature in
+  an advert again.
+
+### Run by an organization
+
+For a company, or another organization, that offers exits and wants its
+name on them, as a VPN provider has its name on its servers. A person
+running an exit at home does not need it, and should not put their own npub
+there: it would tie them, in public and for good, to whatever strangers
+send through the exit. An exit without it is listed as before.
+
+```yaml
+      ADVERT_OPERATOR: "npub1…"      # the organization's npub
+```
+
+- The advert then names the organization (`["operator", <its key, hex>]`),
+  as [fips-exit](https://github.com/fr34aky/fips-exit)'s `OPERATOR` does.
+  That alone proves nothing: any exit can name any npub. The app (0.20.0
+  on) shows the exit as *Run by* the organization only where the
+  organization's own list of its exits, signed with its key, names the exit
+  too; an exit whose advert names it and whose list does not is shown as
+  run by nobody.
+- The organization signs that list itself, with its own Nostr signer,
+  never on an exit. fips-exit's `fips-exit-pay operator`, on any machine,
+  prints the list to be signed (`--exits "npub1…exit1 npub1…exit2"`, a name
+  and a note) and publishes the signed one; the format is in fips-exit's
+  `docs/reputation.md`. An exit is taken off by signing the list again
+  without it. This exit's npub is in the log line `exit node up`
+  (`docker compose logs | grep "exit node up"`).
+- Each advert run then asks all of `ADVERT_RELAYS` for the organization's
+  newest list (a retry, which sends the advert only to the relays that
+  missed it, too), checks it as the app does, logs whether it names this exit,
+  and sends it, as it was signed, to those of the relays that answered
+  without it: the relay on the mesh above all, which the organization may
+  not reach and which is all a phone without internet reads. It cannot
+  change the list, nor bring an older one back. The log lines about it
+  start with `operator`.
+- Only an npub is taken: a typo, a key in hex or an `nsec` stops the exit
+  at start, like a bad relay.
 
 The event, for anyone writing another client: kind `30078`, tags
 `["d","fips-exit"]`, `["v","1"]`, `["access","open"|"allow-list"]`, optional
-`["name",…]`, `["about",…]` and `["country",…]`, and a NIP-40
-`["expiration",…]`; empty content. A reader ignores tags it does not know,
+`["name",…]`, `["about",…]`, `["country",…]` and `["operator",<64 hex>]`, and
+a NIP-40 `["expiration",…]`; empty content. A reader ignores tags it does not know,
 and drops an advert whose `country` is not one of the codes ISO 3166-1 has
 assigned. `advert.py` is the whole implementation, standard library only.
 Open and allow-list exits run with
@@ -229,9 +282,10 @@ per admitted client) and leaves the rest standing.
 4. **Forwarding firewall, default-deny.** A tunnel may forward only packets
    from *its own* client's inner address (no client can pose as another), only
    out of the WAN interface, and never to private, loopback, link-local,
-   CGNAT (other clients), multicast or documentation ranges, nor to
-   `BLOCK_CIDRS` or the network's own public address (looked up, see
-   above). Into a tunnel only replies. No IPv6 forwarding at all, no
+   CGNAT (other clients), multicast or documentation ranges, nor to Azure's
+   WireServer (168.63.129.16, guarded on the VM only against its own
+   users), `BLOCK_CIDRS` or the network's own public address (looked up,
+   see above). Into a tunnel only replies. No IPv6 forwarding at all, no
    mesh-to-mesh forwarding, NAT only for clients' addresses.
 5. **Tunnels reach nothing on the exit itself**, and DNS listens only on the
    exit's fips address.

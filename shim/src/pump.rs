@@ -223,6 +223,12 @@ impl Pump {
                                 let Some(pkt) = divert.claim(pkt) else {
                                     continue; // an in-process flow's reply
                                 };
+                                // The payment service's, while selling:
+                                // ahead of the exit's and the firewall's.
+                                #[cfg(feature = "sell")]
+                                let Some(pkt) = crate::sell::claim(pkt) else {
+                                    continue;
+                                };
                                 // IPv4-in-IPv6 is the exit's to decide, ahead
                                 // of the mesh firewall and whatever its
                                 // settings: only replies to flows an app
@@ -247,6 +253,14 @@ impl Pump {
                                 {
                                     let (proto, port, src) =
                                         crate::filter::InboundFilter::describe(&pkt);
+                                    let Some(port) = port else {
+                                        // ICMPv6 about no flow of ours,
+                                        // neighbour discovery, extension
+                                        // headers, a truncated header: no
+                                        // port a setting could allow.
+                                        tracing::trace!(proto, src = %src, "inbound firewall: dropped a mesh packet with no port to allow");
+                                        continue;
+                                    };
                                     if logged_ports.len() < 64 && logged_ports.insert(port) {
                                         tracing::info!(
                                             proto, port, src = %src,
@@ -492,7 +506,7 @@ fn wake(wake_fd: &OwnedFd) {
 }
 
 /// IPv6 mesh prefix (`fd00::/8`); anything else is clearnet.
-const MESH_PREFIX: u8 = fips::identity::IPV6_ADDRESS_PREFIX;
+const MESH_PREFIX: u8 = fips::fips_core::identity::IPV6_ADDRESS_PREFIX;
 
 /// Destination address of an IPv6 packet, for log lines (`::` if too short).
 fn dst_of(packet: &[u8]) -> std::net::Ipv6Addr {

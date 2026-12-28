@@ -213,6 +213,15 @@ fn sent_flow(packet: &[u8]) -> Option<FlowKey> {
     }
 }
 
+/// True for a TCP segment with RST set, of a well-formed IPv4 packet.
+fn is_reset(packet: &[u8]) -> bool {
+    ipv4_header_len(packet).is_some_and(|ihl| {
+        packet[9] == PROTO_TCP
+            && !later_fragment(packet)
+            && packet.get(ihl + 13).is_some_and(|flags| flags & 0x04 != 0)
+    })
+}
+
 /// What the reader does with a packet that is not for the mesh.
 #[derive(Debug, PartialEq)]
 pub enum Outbound {
@@ -294,6 +303,36 @@ struct Route {
     addr: [u8; 16],
 }
 
+impl Route {
+    /// Its fips address and npub, as the history names an exit.
+    fn named(&self) -> (std::net::Ipv6Addr, &str) {
+        (self.addr.into(), self.npub.as_str())
+    }
+}
+
+impl crate::history::Switch for ExitSwitch {
+    fn record(&self) -> &crate::history::Record {
+        &self.record
+    }
+
+    fn selected_exit(&self) -> Option<(std::net::Ipv6Addr, String)> {
+        self.route.read().unwrap().as_ref().map(|r| (r.addr.into(), r.npub.clone()))
+    }
+
+    fn split(&self, now: u64) {
+        self.record.end_with(now, || {
+            let route = self.route.read().unwrap();
+            let ended = self.session(&route, now);
+            self.record.tally.reset(now);
+            ended
+        });
+    }
+
+    fn write_now(&self, now: u64) {
+        self.record.write_with(now, || self.session(&self.route.read().unwrap(), now));
+    }
+}
+
 /// The live exit selection, shared by the pump's reader (outbound), its
 /// bridge (replies) and the engine (which switches it without a restart).
 pub struct ExitSwitch {
@@ -318,6 +357,9 @@ pub struct ExitSwitch {
     /// both ways): this phone's own figure beside the exit's, so that a
     /// difference shows. Since the exit was selected in this run.
     counted: Counted,
+    /// The session with the exit under way, and the history it goes into
+    /// ([`crate::history`]): a change of exit ends it.
+    record: crate::history::Record,
 }
 
 /// Bytes of inner packets, both ways, since when, and which count this is.
@@ -357,6 +399,7 @@ impl ExitSwitch {
             reassembly: Mutex::new(Reassembly::default()),
             fragment_id: AtomicU32::new(crate::meshhttp::random_u64() as u32),
             counted: Counted::default(),
+            record: crate::history::Record::default(),
         }
     }
 
@@ -370,7 +413,7 @@ impl ExitSwitch {
         let route = match npub {
             None => None,
             Some(n) => {
-                let peer = fips::identity::PeerIdentity::from_npub(n)
+                let peer = fips::fips_core::identity::PeerIdentity::from_npub(n)
                     .map_err(|e| format!("exit node npub: {e}"))?;
                 let addr = *peer.address().as_bytes();
                 if addr == self.ours {
@@ -383,10 +426,18 @@ impl ExitSwitch {
             }
         };
         let register = route.as_ref().map(|r| r.npub.clone());
-        {
+        // Held as the history holds a session's end, and before the route:
+        // in that order everywhere, so that what is noted of a session
+        // cannot cross into the next.
+        let now = unix_secs();
+        self.record.end_with(now, || {
             let mut current = self.route.write().unwrap();
             let changed = current.as_ref().map(|r| &r.npub) != route.as_ref().map(|r| &r.npub);
+            let mut ended = None;
             if changed {
+                // The session with the exit before ends; the next begins.
+                ended = self.record.tally.session(current.as_ref().map(Route::named), now);
+                self.record.tally.reset(now);
                 // A flow opened through one exit is not answered by another.
                 self.flows.clear();
                 self.reassembly.lock().unwrap().clear();
@@ -408,7 +459,10 @@ impl ExitSwitch {
                 }
             }
             *current = route;
-        }
+            ended
+        });
+        // The recorder looks while an exit is selected, and not otherwise.
+        self.record.wake();
         if let Some(npub) = register {
             self.register(npub);
         }
@@ -445,6 +499,22 @@ impl ExitSwitch {
                 .sum(),
         };
         self.counted.sent.fetch_add(inner as u64, Ordering::Relaxed);
+        self.record.tally.sent(inner as u64);
+    }
+
+    /// The session under way with the exit, and the history it goes into.
+    pub fn record(&self) -> &crate::history::Record {
+        &self.record
+    }
+
+    /// The session under way, as it stands at `now`, of the route held.
+    fn session(&self, route: &Option<Route>, now: u64) -> Option<fips_exit_proto::history::Session> {
+        self.record.tally.session(route.as_ref().map(Route::named), now)
+    }
+
+    /// The engine stops: the session under way ends, into the history.
+    pub fn finish(&self, now: u64) {
+        self.record.finish_with(now, || self.session(&self.route.read().unwrap(), now));
     }
 
     /// The selected exit's npub, if any.
@@ -477,7 +547,18 @@ impl ExitSwitch {
         if ipv4_header_len(packet).is_none() || packet[12..16] != self.inner {
             return Outbound::Refuse(None);
         }
-        if let Some(flow) = sent_flow(packet) {
+        // A reset neither opens a flow nor refreshes one. The phone's TCP
+        // sends one for a socket that is gone, so a flow it refreshed is one
+        // the exit could keep open after the app closed its socket: a segment
+        // on the old ports every few minutes, and the reset it draws, would
+        // hold the port for whichever app listens on it next. Nor does it end
+        // one: the phone also sends one while it connects, to a segment that
+        // acknowledges what it did not send, and goes on waiting for the
+        // answer to its SYN. Every other segment refreshes: a download's only
+        // segments from the phone are its ACKs.
+        if let Some(flow) = sent_flow(packet)
+            && !is_reset(packet)
+        {
             self.flows.note(flow);
         }
         let mut inner = packet.to_vec();
@@ -528,10 +609,11 @@ impl ExitSwitch {
             return Inbound::Drop;
         };
         // What the exit sent is what it counts, whether it is let in here
-        // or not.
+        // or not; and something came back from it.
         self.counted
             .received
             .fetch_add(inner.len() as u64, Ordering::Relaxed);
+        self.record.tally.heard(inner.len() as u64);
         if inner[16..20] != self.inner || later_fragment(inner) || !self.admits(inner) {
             return Inbound::Drop;
         }
@@ -549,9 +631,10 @@ impl ExitSwitch {
     /// be one this phone sent. Any other ICMP is dropped.
     ///
     /// Nothing here refreshes a flow: only what the apps send does
-    /// ([`Self::outbound`]). The sender on this path is the exit, and a
-    /// table it could keep alive by sending would let it hold a port open
-    /// after the app closed its socket, for whichever app binds it next.
+    /// ([`Self::outbound`]), a reset from the phone excepted. The sender
+    /// on this path is the exit, and a table it could keep alive by sending
+    /// would let it hold a port open after the app closed its socket, for
+    /// whichever app binds it next.
     fn admits(&self, inner: &[u8]) -> bool {
         let ihl = usize::from(inner[0] & 0x0f) * 4;
         let Some(l4) = inner.get(ihl..) else {
@@ -699,6 +782,7 @@ mod tests {
     const SYN: u8 = 0x02;
     const SYN_ACK: u8 = 0x12;
     const ACK: u8 = 0x10;
+    const RST: u8 = 0x04;
     const SERVER: [u8; 4] = [1, 2, 3, 4];
 
     /// IPv4 TCP SYN 100.64.0.1 → 1.2.3.4 with an MSS option.
@@ -1028,6 +1112,58 @@ mod tests {
         assert!(matches!(s.reply(&answer), Inbound::Deliver(_)));
     }
 
+    /// The phone's TCP answers a segment for a socket that is gone with a
+    /// reset. The reset does not refresh the flow, so the exit cannot hold
+    /// the port by poking it every few minutes, and it opens none. The app's
+    /// own segments, pure ACKs included (a download sends nothing else),
+    /// still refresh it.
+    #[test]
+    fn a_reset_from_the_phone_does_not_refresh_its_flow() {
+        let s = selected();
+        let ours =
+            |sport: u16, flags: u8| ipv4(PROTO_TCP, s.me, SERVER, tcp(sport, 443, flags, None));
+        let theirs =
+            |dport: u16, flags: u8| ipv4(PROTO_TCP, SERVER, s.me, tcp(443, dport, flags, None));
+        s.send(&ours(40000, SYN));
+        let step = crate::filter::TCP_IDLE * 2 / 3;
+        s.sw.flows.backdate(step);
+        s.send(&ours(40000, ACK));
+        s.sw.flows.backdate(step);
+        assert!(
+            matches!(s.reply(&theirs(40000, ACK)), Inbound::Deliver(_)),
+            "an ACK refreshed it"
+        );
+
+        // The socket is gone, and the phone answers the exit's segment with
+        // a reset.
+        s.send(&ours(40000, RST));
+        s.sw.flows.backdate(step);
+        assert_eq!(
+            s.reply(&theirs(40000, ACK)),
+            Inbound::Drop,
+            "the reset did not refresh it"
+        );
+
+        s.send(&ours(40001, RST));
+        assert_eq!(s.reply(&theirs(40001, ACK)), Inbound::Drop);
+    }
+
+    /// While it connects, the phone answers a segment that acknowledges what
+    /// it did not send with a reset, and goes on waiting for the answer to
+    /// its SYN (RFC 9293, 3.10.7.3): that answer still gets in.
+    #[test]
+    fn a_reset_while_connecting_keeps_the_flow() {
+        let s = selected();
+        s.send(&ipv4(PROTO_TCP, s.me, SERVER, tcp(40000, 443, SYN, None)));
+        let theirs = |flags: u8| ipv4(PROTO_TCP, SERVER, s.me, tcp(443, 40000, flags, None));
+        assert!(matches!(s.reply(&theirs(ACK)), Inbound::Deliver(_)));
+        s.send(&ipv4(PROTO_TCP, s.me, SERVER, tcp(40000, 443, RST, None)));
+        assert!(
+            matches!(s.reply(&theirs(SYN_ACK)), Inbound::Deliver(_)),
+            "the answer to the SYN"
+        );
+    }
+
     #[test]
     fn icmp_passes_only_for_an_echo_or_a_flow_the_app_opened() {
         let s = selected();
@@ -1266,6 +1402,48 @@ mod tests {
         );
     }
 
+    /// A session with an exit goes into the history when the exit changes,
+    /// and when the engine stops: what went to it and came from it, by its
+    /// fips address and npub; one in which nothing went is not written.
+    #[test]
+    fn a_change_of_exit_ends_its_session_in_the_history() {
+        use crate::history::Switch;
+        let dir = std::env::temp_dir().join(format!("fips2go-exit-history-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("exit-history");
+        let s = switch();
+        s.sw.record().keep(&path);
+        s.sw.set(Some(&s.npub)).unwrap();
+        assert_eq!(
+            s.sw.selected_exit(),
+            Some((std::net::Ipv6Addr::from(s.exit), s.npub.clone()))
+        );
+        let Outbound::Mesh(small) = s.sw.outbound(&quic(&s, 100)) else {
+            panic!()
+        };
+        s.sw.sent(&small);
+        let stray = ipv4(PROTO_UDP, SERVER, s.me, udp(443, 50999));
+        assert_eq!(s.reply(&stray), Inbound::Drop, "dropped here, and heard all the same");
+        s.sw.set(None).unwrap();
+        let sessions = crate::history::sessions_in(&path);
+        assert_eq!(sessions.len(), 1);
+        let one = &sessions[0];
+        assert_eq!(one.exit, std::net::Ipv6Addr::from(s.exit));
+        assert_eq!(one.npub.as_deref(), Some(s.npub.as_str()));
+        assert!(one.reached);
+        assert_eq!((one.bytes_to, one.bytes_from), (100, stray.len() as u64));
+        // Selected again and nothing sent: nothing written at the stop.
+        s.sw.set(Some(&s.npub)).unwrap();
+        s.sw.finish(unix_secs());
+        assert_eq!(crate::history::sessions_in(&path).len(), 1);
+        // Once stopped, not again.
+        s.sw.sent(&small);
+        s.sw.finish(unix_secs());
+        assert_eq!(crate::history::sessions_in(&path).len(), 1);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     #[test]
     fn switching_exits_empties_the_flow_table() {
         let s = selected();
@@ -1290,16 +1468,10 @@ mod tests {
     /// over loopback UDP, as in the smoke test.
     #[test]
     fn fips_carries_ipv4_in_ipv6_between_nodes() {
-        use fips::identity::encode_nsec;
         use std::time::{Duration, Instant};
 
-        fn config(
-            id: &fips::Identity,
-            port: u16,
-            peer: Option<fips::config::PeerConfig>,
-        ) -> fips::Config {
+        fn config(port: u16, peer: Option<fips::config::PeerConfig>) -> fips::Config {
             let mut c = fips::Config::new();
-            c.node.identity.nsec = Some(encode_nsec(&id.keypair().secret_key()));
             c.transports.udp = fips::config::TransportInstances::Single(fips::config::UdpConfig {
                 bind_addr: Some(format!("127.0.0.1:{port}")),
                 ..Default::default()
@@ -1329,8 +1501,8 @@ mod tests {
             .build()
             .unwrap();
         let delivered = rt.block_on(async move {
-            let mut a = fips::Node::new(config(&id_a, port_a, None)).unwrap();
-            let mut b = fips::Node::new(config(&id_b, port_b, Some(peer))).unwrap();
+            let mut a = fips::Node::with_identity(id_a, config(port_a, None)).unwrap();
+            let mut b = fips::Node::with_identity(id_b, config(port_b, Some(peer))).unwrap();
             let (a_out, _a_in) = a.enable_app_owned_tun();
             let (_b_out, b_in) = b.enable_app_owned_tun();
             a.start().await.unwrap();

@@ -166,6 +166,9 @@ struct Engine {
     /// Exit-node selection (internet traffic via an exit, or the phone's
     /// own connection); switched in place by [`network_changed`].
     exit: Arc<crate::exit::ExitSwitch>,
+    /// What looks at the session with the exit and writes its history
+    /// ([`crate::history::spawn`]), where one is kept.
+    recorder: Option<std::thread::JoinHandle<()>>,
 }
 
 /// What `start()` reports back to Kotlin.
@@ -222,7 +225,7 @@ fn start_inner(
     crate::init_logging(shim_config.log_level.as_deref());
     apply_worker_thread_caps(shim_config.worker_threads);
     #[allow(unused_mut)]
-    let mut fips_config = shim_config.to_fips_config()?;
+    let (mut fips_config, pinned_servers) = shim_config.to_fips_config_and_servers()?;
     // The app's radio exists on Android only. Anywhere else (host tests)
     // fips would open the machine's own Bluetooth adapter instead.
     #[cfg(not(target_os = "android"))]
@@ -244,7 +247,14 @@ fn start_inner(
     fips_config.node.control.enabled = true;
     fips_config.node.control.socket_path = control.path().to_string_lossy().into_owned();
 
-    let mut node = fips::Node::new(fips_config).map_err(|e| format!("node init: {e}"))?;
+    // The servers of pinned public domains have no address of their own:
+    // that fips found none for one is said once in this run, not at every
+    // retry.
+    crate::logbuf::set_addressless_peers(pinned_servers);
+    // The identity goes beside the configuration: without it fips would run
+    // the node with a new key (`ShimConfig::identity`).
+    let mut node = fips::Node::with_identity(shim_config.identity()?, fips_config)
+        .map_err(|e| format!("node init: {e}"))?;
     // The Bluetooth seam, before start(): the transport is built over this
     // slot, and runs with or without a radio in it (`ble.rs`).
     // Armed for any Bluetooth transport in the config, so one declared in
@@ -417,6 +427,9 @@ fn start_inner(
         *our_fips_addr.as_bytes(),
         LOCAL_RESPONDER.parse().unwrap(),
     ));
+    if let Some(path) = shim_config.exit_history_path.as_deref() {
+        exit.record().keep(std::path::Path::new(path));
+    }
     if let Err(e) = exit.set(shim_config.exit_node.as_deref()) {
         abort_start(stop_tx_slot.take(), &running, None, node_slot.take(), owned_fd);
         return Err(e);
@@ -431,6 +444,16 @@ fn start_inner(
         responder: LOCAL_RESPONDER.parse().unwrap(),
         running: running.clone(),
     });
+
+    // Selling, where the build has it, answers on this node's address by
+    // way of its link, serves the peers on its second Wi-Fi, and resolves for
+    // them where the phone does.
+    #[cfg(feature = "sell")]
+    crate::sell::attach(
+        Some(mesh.clone()),
+        shim_config.hotspot.as_ref(),
+        shim_config.upstream_addrs(),
+    );
 
     // Public domain names over fips: needs the mesh link for step 3. A
     // failure to set it up (unreadable pin file) costs the feature, never
@@ -526,6 +549,24 @@ fn start_inner(
     })?;
     let (stop_tx, node_thread) = (stop_tx_slot.take(), node_slot.take());
 
+    // The history of the sessions through exits, where one is kept: a
+    // recorder that fails to start costs the history, not the connection.
+    let recorder = shim_config.exit_history_path.as_ref().and_then(|_| {
+        let ask = Arc::new(crate::history::MeshAsk { mesh: mesh.clone(), switch: exit.clone() });
+        // Online while the node has a peer; where its status does not say,
+        // taken as online.
+        let status = read_handle.clone();
+        let online = Box::new(move || {
+            status
+                .query("show_status", None)
+                .and_then(|v| v.get("data")?.get("peer_count")?.as_u64())
+                .is_none_or(|peers| peers > 0)
+        });
+        crate::history::spawn(exit.clone(), ask, online, running.clone())
+            .map_err(|e| tracing::warn!(error = %e, "the exit history recorder did not start"))
+            .ok()
+    });
+
     tracing::info!(npub = %npub, address = %address, "fips engine started");
     let engine = Engine {
         start: STARTS.fetch_add(1, Ordering::SeqCst),
@@ -547,6 +588,7 @@ fn start_inner(
         mesh,
         names,
         exit,
+        recorder,
     };
     Ok((engine, StartInfo { npub, address }))
 }
@@ -565,6 +607,8 @@ fn stop_locked() {
     };
     tracing::info!("fips engine stopping");
     crate::ble::GLOBAL.detach();
+    #[cfg(feature = "sell")]
+    crate::sell::attach(None, None, Vec::new());
     if let Some(stop_tx) = engine.stop_tx.take() {
         let _ = stop_tx.send(());
     }
@@ -580,6 +624,12 @@ fn stop_locked() {
     }
     if let Some(handle) = engine.node_thread.take() {
         let _ = handle.join();
+    }
+    // The session with the exit ends with the engine, into the history;
+    // the recorder, woken, stops.
+    engine.exit.finish(crate::history::unix_now());
+    if let Some(recorder) = engine.recorder.take() {
+        let _ = recorder.join();
     }
     unsafe { libc::close(engine.tun_fd) };
     tracing::info!("fips engine stopped");
@@ -862,6 +912,19 @@ pub fn status_json() -> String {
 
 /// Generic read-only query passthrough (any snapshot-served `show_*`), from
 /// memory like [`status_json`].
+/// The running node's npub and fips address, where one runs.
+pub fn identity() -> Option<(String, String)> {
+    lock(&ENGINE).as_ref().map(|engine| (engine.npub.clone(), engine.address.clone()))
+}
+
+/// The running node's keys, for what selling signs as the node (its
+/// advert), where one runs: read from its config each time, not kept.
+#[cfg(feature = "sell")]
+pub fn keys() -> Option<nostr_sdk::Keys> {
+    let config = lock(&ENGINE).as_ref().map(|engine| engine.config_json.clone())?;
+    nostr_sdk::Keys::parse(ShimConfig::from_json(&config).ok()?.nsec.trim()).ok()
+}
+
 pub fn query_json(command: &str, params_json: &str) -> String {
     let slot = lock(&ENGINE);
     let Some(engine) = slot.as_ref() else {
@@ -948,21 +1011,123 @@ pub fn exit_probe_json(timeout: Duration) -> String {
     serde_json::json!({ "exit": npub, "reachable": reachable, "full_size": full_size }).to_string()
 }
 
+/// The relays on the mesh Settings names: those for finding exits (by
+/// default the one exits publish to), then those for public names.
+fn mesh_relays(config: &ShimConfig) -> Vec<String> {
+    let mut mesh: Vec<String> = config.exit_mesh_relays.clone();
+    for url in &config.names_mesh_relays {
+        if !mesh.contains(url) {
+            mesh.push(url.clone());
+        }
+    }
+    mesh
+}
+
+/// `updateCheck`: [`crate::update::check_json`], asking besides the public
+/// relays, while the node runs, the relays on the mesh Settings names
+/// ([`mesh_relays`]), each through a loopback listener of its own for the
+/// length of the check. They hold the same signed events (RELEASING.md,
+/// step 7) and are what is left without the internet. Each learns that
+/// this node checks for updates of the app.
+pub fn update_check_json(abi: &str, cert: &str, timeout: Duration) -> String {
+    let running = lock(&ENGINE)
+        .as_ref()
+        .map(|e| (e.mesh.clone(), e.config_json.clone()));
+    let proxies: Vec<crate::meshtcp::MeshRelayProxy> = match running {
+        Some((link, config_json)) => match ShimConfig::from_json(&config_json) {
+            Ok(config) => mesh_relays(&config)
+                .iter()
+                .filter_map(|url| {
+                    match crate::meshtcp::MeshRelayProxy::start(link.clone(), url) {
+                        Ok(proxy) => Some(proxy),
+                        Err(e) => {
+                            tracing::warn!(error = %e, "mesh relay not asked for updates");
+                            None
+                        }
+                    }
+                })
+                .collect(),
+            Err(e) => {
+                tracing::warn!(error = %e, "no mesh relays asked for updates");
+                Vec::new()
+            }
+        },
+        None => Vec::new(),
+    };
+    let urls: Vec<String> = proxies.iter().map(|p| p.local_url.clone()).collect();
+    crate::update::check_json(abi, cert, timeout, &urls)
+}
+
+/// `updateFromMirror`: [`crate::update::from_mirror`] over the running
+/// node: `{"ok": true}` once `dest` holds the file, or `{"error": "...",
+/// "unreachable": <bool>, "restarted": <bool>}`.
+pub fn update_mirror_json(mirror: &str, sha256: &str, size: u64, dest: &str, stall: Duration) -> String {
+    let Some(link) = lock(&ENGINE).as_ref().map(|e| e.mesh.clone()) else {
+        return serde_json::json!({ "error": "not connected", "unreachable": true, "restarted": false })
+            .to_string();
+    };
+    match crate::update::from_mirror(&link, mirror, sha256, size, std::path::Path::new(dest), stall) {
+        Ok(()) => serde_json::json!({ "ok": true }).to_string(),
+        Err(e) => serde_json::json!({
+            "error": e.message,
+            "unreachable": e.unreachable,
+            "restarted": e.restarted,
+        })
+        .to_string(),
+    }
+}
+
+/// The most interfaces a search listens on: a phone holds a main Wi-Fi, a
+/// second one, Ethernet; more is not one.
+const MOST_LAN_INTERFACES: usize = 8;
+
+/// The interfaces the app names for a search (a JSON array of their names),
+/// as names a Linux interface can have (1 to 15 bytes, no `/`, no space),
+/// each once, and at most [`MOST_LAN_INTERFACES`]: none where it is not
+/// such an array.
+fn lan_interfaces(json: &str) -> Vec<String> {
+    let named: Vec<String> = serde_json::from_str(json).unwrap_or_default();
+    let mut interfaces: Vec<String> = Vec::new();
+    for name in named {
+        let fits = (1..=15).contains(&name.len()) && !name.chars().any(|c| c == '/' || c.is_whitespace() || c.is_control());
+        if fits && !interfaces.contains(&name) && interfaces.len() < MOST_LAN_INTERFACES {
+            interfaces.push(name);
+        }
+    }
+    interfaces
+}
+
 /// Look for exit adverts on the relays, and on the local network (see
 /// [`crate::exitfind`]). Blocking, up to about `timeout` — call off the UI
 /// thread, holding a Wi-Fi multicast lock for the search; the `ENGINE` lock
 /// is not held while searching. `country` (`""` for any) lists only exits
-/// that say they are there; `lan_interface` is the interface of the Wi-Fi
-/// (or Ethernet) the phone is on, listened to for exits announced there
-/// (`""`: none, as on mobile data alone). Answers `{"exits": [{npub, name, about, access,
-/// country, terms, created_at, expires, announced_here}], "mesh_relays": n,
-/// "public_relays": n, "announced_here": n, "country": <the one asked for,
-/// or null>}` or
+/// that say they are there; `lan_interfaces_json` the interfaces of every
+/// Wi-Fi (or Ethernet) the phone is on, a JSON array, listened to for exits
+/// announced there (`[]`: none, as on mobile data alone; see
+/// [`lan_interfaces`]). Answers `{"exits": [{npub, name, about, access,
+/// country, terms, created_at, expires, announced_here, operator}],
+/// "mesh_relays": n, "public_relays": n, "announced_here": n, "country": <the
+/// one asked for, or null>, "relays_reached": n}` or
 /// `{"error": "..."}`; `access` is `open`,
-/// `allow-list` or `paid`, `country` an ISO 3166-1 code or null, and
+/// `allow-list` or `paid`, `country` an ISO 3166-1 code or null,
 /// `terms` (a paid exit's, else null) `{price_msat_per_gb, methods, port,
-/// packages: [{id, bytes, sat, days}]}`.
-pub fn find_exits_json(timeout: Duration, country: &str, lan_interface: &str) -> String {
+/// packages: [{id, bytes, sat, days | seconds}]}`, and `operator` (else null) the
+/// organization that runs the exit where its advert names it and its newest
+/// list names the exit too, `{npub, name, about, list_at, current}`:
+/// `current` false where that list is the one kept here, newer than any a
+/// relay gave ([`crate::runby`]). `relays_reached` is how many relays
+/// answered at all.
+/// `keep_dir` is where the operators' lists are kept (the app's own files),
+/// empty for nowhere; `own_exits_json` the npubs of the user's exit list, a
+/// JSON array: the lists of the operators their adverts name stay kept.
+pub fn find_exits_json(
+    timeout: Duration,
+    country: &str,
+    lan_interfaces_json: &str,
+    keep_dir: &str,
+    shop_dir: &str,
+    own_exits_json: &str,
+) -> String {
     let error = |message: String| serde_json::json!({ "error": message }).to_string();
     let Some((link, config_json, own_npub)) = lock(&ENGINE)
         .as_ref()
@@ -979,18 +1144,12 @@ pub fn find_exits_json(timeout: Duration, country: &str, lan_interface: &str) ->
     // where exits publish by default, or, where the user named relays of
     // their own, those alone — a relay asked learns that this address
     // looks for an exit, and such a user chose whom to tell.
-    let mut mesh: Vec<String> = config.exit_mesh_relays.clone();
-    for url in &config.names_mesh_relays {
-        if !mesh.contains(url) {
-            mesh.push(url.clone());
-        }
-    }
-    let public: Vec<String> = if config.nostr_relays.is_empty() {
-        crate::exitfind::ADVERT_RELAYS.iter().map(|url| url.to_string()).collect()
-    } else {
-        config.nostr_relays.clone()
-    };
+    let mesh = mesh_relays(&config);
+    let public = exit_public_relays(&config);
     let online = INTERNET_VALIDATED.load(Ordering::SeqCst);
+    let own_exits: Option<Vec<String>> = serde_json::from_str(own_exits_json).ok();
+    let keep_dir = Some(keep_dir.trim()).filter(|dir| !dir.is_empty()).map(std::path::Path::new);
+    let shop_dir = Some(shop_dir.trim()).filter(|dir| !dir.is_empty()).map(std::path::Path::new);
     match crate::exitfind::find(
         &link,
         &mesh,
@@ -998,13 +1157,127 @@ pub fn find_exits_json(timeout: Duration, country: &str, lan_interface: &str) ->
         online,
         &own_npub,
         Some(country.trim()).filter(|code| !code.is_empty()),
-        Some(lan_interface.trim()).filter(|name| !name.is_empty()),
+        &lan_interfaces(lan_interfaces_json),
+        keep_dir,
+        own_exits.as_deref(),
+        config.exit_history_path.as_deref().map(std::path::Path::new),
+        shop_dir,
         timeout,
     ) {
         Ok(found) => serde_json::to_string(&found).unwrap_or_else(|e| error(e.to_string())),
         Err(e) => error(e),
     }
 }
+
+/// The public relays asked for exits: where exits publish by default, or,
+/// where the user named relays of their own, those alone.
+fn exit_public_relays(config: &ShimConfig) -> Vec<String> {
+    if config.nostr_relays.is_empty() {
+        crate::exitfind::ADVERT_RELAYS.iter().map(|url| url.to_string()).collect()
+    } else {
+        config.nostr_relays.clone()
+    }
+}
+
+/// `othersOf`: what others can see of the exits a search listed
+/// ([`crate::others`]), asked of the relays that answered it, each of the
+/// exits it carried (`found_json` is [`find_exits_json`]'s answer, as the
+/// app keeps it): those on the mesh that Settings still names, each through
+/// a loopback listener of its own, and the public ones only while Android
+/// reports a validated Internet, as the block explorers. The blocks checked are kept in `keep_dir`; `npub`,
+/// the user's own as set in Settings (empty: none), is whose follow list is
+/// asked of the public relays where a report shown is named. Blocking, up
+/// to about `timeout`, and a few seconds more for the follow list; call off
+/// the UI thread. Answers [`crate::others::json_of`], or `{"error"}`.
+pub fn others_json(found_json: &str, timeout: Duration, keep_dir: &str, npub: &str) -> String {
+    use crate::others::{Asking, HeaderOf, Listed};
+    use nostr_sdk::{FromBech32, PublicKey};
+    let error = |message: String| serde_json::json!({ "error": message }).to_string();
+    let Ok(found) = serde_json::from_str::<serde_json::Value>(found_json) else {
+        return error("not a search's answer".into());
+    };
+    let Some((link, config_json)) = lock(&ENGINE).as_ref().map(|e| (e.mesh.clone(), e.config_json.clone())) else {
+        return error("not connected".into());
+    };
+    let config = match ShimConfig::from_json(&config_json) {
+        Ok(c) => c,
+        Err(e) => return error(e),
+    };
+    let online = INTERNET_VALIDATED.load(Ordering::SeqCst);
+    let strings = |value: &serde_json::Value| -> Vec<String> {
+        value.as_array().into_iter().flatten().filter_map(|url| url.as_str()).map(str::to_string).collect()
+    };
+    let answered = strings(&found["relays_answered"]);
+    // The listeners live for this question only.
+    let proxies: Vec<(String, crate::meshtcp::MeshRelayProxy)> = mesh_relays(&config)
+        .into_iter()
+        .filter(|url| answered.contains(url))
+        .filter_map(|url| match crate::meshtcp::MeshRelayProxy::start(link.clone(), &url) {
+            Ok(proxy) => Some((url, proxy)),
+            Err(e) => {
+                tracing::warn!(error = %e, "mesh relay not asked what others see of the exits");
+                None
+            }
+        })
+        .collect();
+    let mut asking: Vec<Asking> = proxies
+        .iter()
+        .map(|(url, proxy)| Asking { dial: proxy.local_url.clone(), named: url.clone(), public: false, answered: true })
+        .collect();
+    if online {
+        for url in exit_public_relays(&config) {
+            let answered = answered.contains(&url);
+            asking.push(Asking { dial: url.clone(), named: url, public: true, answered });
+        }
+    }
+    let listed: Vec<Listed> = found["exits"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .take(crate::exitfind::MAX_ADVERTS)
+        .filter_map(|exit| {
+            let key = PublicKey::from_bech32(exit["npub"].as_str()?).ok()?.to_bytes();
+            Some(Listed { key, paid: exit["access"] == "paid", carried_by: strings(&exit["carried_by"]) })
+        })
+        .collect();
+    let user = Some(npub.trim()).filter(|npub| !npub.is_empty()).and_then(|npub| PublicKey::from_bech32(npub).ok());
+    let until = std::time::Instant::now() + timeout;
+    let header: Option<HeaderOf> = match online.then(fips_exit_pay::explorer::tls_config) {
+        Some(Ok(tls)) => Some(Arc::new(move |height| fips_exit_pay::explorer::header(height, &tls, until))),
+        Some(Err(e)) => {
+            tracing::warn!(error = %e, "the block explorers not asked");
+            None
+        }
+        None => None,
+    };
+    let keep_dir = Some(keep_dir.trim()).filter(|dir| !dir.is_empty());
+    let kept = fips_exit_pay::kept::Kept::at(keep_dir, &|_| None);
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    let runtime = match tokio::runtime::Builder::new_current_thread().enable_all().build() {
+        Ok(runtime) => runtime,
+        Err(e) => return error(format!("runtime: {e}")),
+    };
+    let user = user.map(PublicKey::to_bytes);
+    let others = runtime.block_on(crate::others::others(&asking, &listed, header, &kept, user, now, timeout));
+    for (url, why) in &others.failed {
+        tracing::info!(relay = %url, why = %why, "of what others see of the exits");
+    }
+    tracing::info!(
+        relays = asking.iter().filter(|asked| asked.answered).count(),
+        exits = listed.len(),
+        reports = others.seen.iter().filter(|seen| seen.reports.as_ref().is_some_and(|r| r.count > 0)).count(),
+        aged = others.seen.iter().filter(|seen| seen.age.is_some()).count(),
+        "asked what others see of the exits"
+    );
+    crate::others::json_of(&listed, &others).to_string()
+}
+
+/// How long a purchase waits for the relays to give the certificates of
+/// the exit's token keys ([`crate::tokens`]).
+const CERTIFICATES_WAIT: Duration = Duration::from_secs(8);
 
 /// Something asked of a paid exit's payment service (see [`crate::shop`]):
 /// `action` with `params_json`, at the exit `npub` whose service listens
@@ -1014,9 +1287,13 @@ pub fn find_exits_json(timeout: Duration, country: &str, lan_interface: &str) ->
 /// may end otherwise).
 ///
 /// Actions: `terms`; `buy` `{package, method: cashu|bolt11|onchain, token?,
-/// add?}`; `order` `{order, waited?}`; `new_key` `{order}`; `package`;
+/// add?, sat, bytes, days}` (as shown) or `{..., again: true}` (a token sent
+/// again); `order` `{order, waited?}`; `new_key` `{order}`; `package`;
 /// `members` `{add?: [..], remove?: [..]}`; `join`; `leave`; `key` (the key
 /// kept for the package used here, to be shown).
+/// The answers to `buy` and `order` carry `tokens` where the purchase
+/// asked for report tokens or was kept without them ([`crate::tokens`]):
+/// `{state: asked|waiting|given|none, count?, sat?, why?, by_exit?}`.
 pub fn shop_json(
     action: &str,
     npub: &str,
@@ -1091,12 +1368,32 @@ pub fn shop_json(
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_secs())
         .unwrap_or(0);
+    // The certificates of the exit's token keys, read at a purchase from
+    // the relays the exit search asks (`find_exits_json`): what a relay
+    // asked learns is that this phone buys from some exit, not which.
+    let certificates = |period: u64| {
+        let Some((link, config_json)) = lock(&ENGINE).as_ref().map(|e| (e.mesh.clone(), e.config_json.clone())) else {
+            return (Vec::new(), 0, 0);
+        };
+        let Ok(config) = ShimConfig::from_json(&config_json) else { return (Vec::new(), 0, 0) };
+        let public: Vec<String> = if config.nostr_relays.is_empty() {
+            crate::exitfind::ADVERT_RELAYS.iter().map(|url| url.to_string()).collect()
+        } else {
+            config.nostr_relays.clone()
+        };
+        let online = INTERNET_VALIDATED.load(Ordering::SeqCst);
+        crate::tokens::certificates(&link, &mesh_relays(&config), &public, online, period, CERTIFICATES_WAIT)
+    };
     let shop = Shop {
         ask: &ask,
         npub: &npub,
         kept: Kept::at(std::path::Path::new(dir), &npub),
         now,
         pace: crate::shop::PACE,
+        exit: <nostr_sdk::PublicKey as nostr_sdk::prelude::FromBech32>::from_bech32(&npub)
+            .ok()
+            .map(|key| key.to_bytes()),
+        certificates: &certificates,
     };
     let string = |field: &str| params[field].as_str().unwrap_or_default().to_string();
     let done: Result<serde_json::Value, Stop> = match action {
@@ -1108,14 +1405,41 @@ pub fn shop_json(
                     (selected == npub).then_some((c.sent + c.received, c.generation))
                 })
             };
-            shop.terms(&counted)
+            // And whether this phone has internet, as Android says: where it
+            // has none, the wallet pays with change.
+            shop.terms(&counted).map(|mut terms| {
+                terms["online"] = serde_json::json!(INTERNET_VALIDATED.load(Ordering::SeqCst));
+                terms
+            })
         }
-        "buy" => shop.buy(
+        "buy" => shop.buy_giving(
             &string("package"),
             &string("method"),
             params["token"].as_str(),
             params["add"].as_bool() == Some(true),
+            match params["again"].as_bool() == Some(true) {
+                true => crate::shop::Shown::Again,
+                false => crate::shop::Shown::Offer {
+                    sat: params["sat"].as_u64().unwrap_or(0),
+                    bytes: params["bytes"].as_u64().unwrap_or(0),
+                    // A package whose term is in seconds says `seconds`.
+                    term: {
+                        let number = |key: &str| params[key].as_u64().map(|n| u32::try_from(n).unwrap_or(u32::MAX));
+                        match number("seconds") {
+                            Some(seconds) => fips_exit_proto::Term::Seconds(seconds),
+                            None => fips_exit_proto::Term::Days(number("days").unwrap_or(0)),
+                        }
+                    },
+                },
+            },
+            params.get("change").filter(|change| change.is_object()),
         ),
+        // The keys the exit's mints sign with now, for a wallet with no
+        // internet; and whether this phone has internet now.
+        "mint_keys" => {
+            let online = INTERNET_VALIDATED.load(Ordering::SeqCst);
+            shop.mint_keys().map(|keys| serde_json::json!({ "keys": keys, "online": online }))
+        }
         "order" => shop.order(&string("order"), params["waited"].as_bool() == Some(true)),
         "new_key" => shop
             .new_key(&string("order"))
@@ -1170,6 +1494,7 @@ fn channel_json(
             params["sat"].as_u64(),
             params["hours"].as_u64(),
             params["add"].as_bool() == Some(true),
+            params.get("keyset").filter(|keyset| keyset.is_object()),
         ),
         "channel_pay" => payer.pay(params["sat"].as_u64().unwrap_or(0)),
         "channel_keep_step" => payer.keep_step(ahead, params["price"].as_u64()),
@@ -1303,6 +1628,22 @@ pub fn mesh_http_json(
 mod tests {
     use super::*;
 
+    /// Every Wi-Fi the app names is listened on, each once; a name no
+    /// interface can have, or anything but a list of names, is none.
+    #[test]
+    fn a_search_listens_on_the_interfaces_named() {
+        assert_eq!(lan_interfaces(r#"["wlan0","wlan1","eth0","wlan0"]"#), ["wlan0", "wlan1", "eth0"]);
+        assert_eq!(
+            lan_interfaces(r#"["", "wlan 0", "a/b", "sixteen-letters!", "tab\t", "p2p-wlan0-0"]"#),
+            ["p2p-wlan0-0"]
+        );
+        let many: Vec<String> = (0..20).map(|n| format!("wlan{n}")).collect();
+        assert_eq!(lan_interfaces(&serde_json::to_string(&many).unwrap()), many[..MOST_LAN_INTERFACES]);
+        for none in ["", "[]", "wlan0", "{}", "[1, 2]", "null"] {
+            assert!(lan_interfaces(none).is_empty(), "{none}");
+        }
+    }
+
     #[test]
     fn only_an_exit_change_keeps_the_node() {
         let base = r#"{"nsec":"x","peers":[],"exit_node":null}"#;
@@ -1364,7 +1705,7 @@ mod tests {
             }
         });
 
-        let identity = crate::config::derive_identity("").unwrap();
+        let identity = crate::config::generate_identity();
         let relay = format!("ws://127.0.0.1:{port}");
         let config = serde_json::json!({
             "nsec": identity.nsec,
@@ -1411,14 +1752,14 @@ mod tests {
     #[test]
     fn engine_lifecycle_on_host() {
         let _serial = engine_test_lock();
-        let identity = crate::config::derive_identity("").unwrap();
+        let identity = crate::config::generate_identity();
         let config = serde_json::json!({
             "nsec": identity.nsec,
             "peers": [],
             "enable_nostr": false,
             "enable_fips_dns": false, // avoid [::1]:5354 collisions on the host
             "forward_clearnet": false, // no tun/clearnet in the host test
-            "battery_saver": false, // keep the 1s tick so the snapshot publishes fast
+            "battery_saver": false, // fips's default timers
             "log_level": "warn",
         })
         .to_string();
@@ -1440,6 +1781,12 @@ mod tests {
             .unwrap_or_else(|e| panic!("start (round {round}): {e}"));
             assert_eq!(info.npub, identity.npub);
             assert!(is_running());
+            #[cfg(feature = "sell")]
+            {
+                use nostr_sdk::ToBech32;
+                let keys = keys().expect("the node's keys");
+                assert_eq!(keys.public_key().to_bech32().unwrap(), identity.npub, "the node's own");
+            }
             assert!(
                 protected.load(Ordering::Relaxed),
                 "protect hook saw the UDP socket"
@@ -1503,6 +1850,8 @@ mod tests {
 
             stop();
             assert!(!is_running());
+            #[cfg(feature = "sell")]
+            assert!(keys().is_none(), "no node, no keys");
             stop(); // idempotent
             unsafe { libc::close(write_fd) };
             unsafe { libc::close(read_fd) };
@@ -1517,7 +1866,7 @@ mod tests {
     #[test]
     fn a_new_tunnel_with_the_same_config_keeps_the_node() {
         let _serial = engine_test_lock();
-        let identity = crate::config::derive_identity("").unwrap();
+        let identity = crate::config::generate_identity();
         let config = serde_json::json!({
             "nsec": identity.nsec,
             "peers": [],
@@ -1604,8 +1953,8 @@ mod tests {
     #[test]
     fn an_unreachable_exit_blocks_but_the_mesh_still_works() {
         let _serial = engine_test_lock();
-        let identity = crate::config::derive_identity("").unwrap();
-        let exit = crate::config::derive_identity("").unwrap();
+        let identity = crate::config::generate_identity();
+        let exit = crate::config::generate_identity();
         let upstream = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
         upstream
             .set_read_timeout(Some(std::time::Duration::from_millis(500)))
@@ -1715,7 +2064,7 @@ mod tests {
     #[test]
     fn a_bad_exit_npub_fails_the_start_and_leaves_nothing_behind() {
         let _serial = engine_test_lock();
-        let identity = crate::config::derive_identity("").unwrap();
+        let identity = crate::config::generate_identity();
         let config = |exit_node: Option<&str>| {
             serde_json::json!({
                 "nsec": identity.nsec,
@@ -1759,7 +2108,7 @@ mod tests {
     #[test]
     fn a_rebind_during_a_rebind_is_applied() {
         let _serial = engine_test_lock();
-        let identity = crate::config::derive_identity("").unwrap();
+        let identity = crate::config::generate_identity();
         let config = serde_json::json!({
             "nsec": identity.nsec,
             "peers": [],
@@ -1837,7 +2186,7 @@ mod tests {
     #[test]
     fn hotspot_overlay_starts_both_transports() {
         let _serial = engine_test_lock();
-        let identity = crate::config::derive_identity("").unwrap();
+        let identity = crate::config::generate_identity();
         let config = serde_json::json!({
             "nsec": identity.nsec,
             "peers": [],

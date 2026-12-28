@@ -59,6 +59,11 @@ jobs:
       - name: exit node unit tests (allow-list, addresses, firewall rules)
         run: python3 -I -m unittest discover -s exit-node -v
 
+      # A placeholder a translation lost or added crashes the screen that
+      # formats it; a string it lacks shows in English amid the translation.
+      - name: translations match the English (every string, placeholders, plurals)
+        run: python3 -I android/check-translations.py
+
       - name: ABI list is in sync across the three places that define it
         run: |
           set -euo pipefail
@@ -71,6 +76,23 @@ jobs:
           echo "abiFilters      : $(echo $from_gradle)"
           [ "$from_script" = "$from_gradle" ] || {
             echo "::error::ABI list differs between build-native.sh and debug abiFilters"; exit 1; }
+
+      # The pinned baseline as data (tools/baseline/): every pinned git rev,
+      # the toolchain, the ABI list and the app identity, checked against the
+      # tree with a script that has tests. It restates the shell guards above
+      # and adds the ones they do not cover (fips-exit*/pubdom-* pins, the app
+      # identity, the NDK), and it can be run on a workstation before a build.
+      - name: Pinned baseline drift check and its unit tests
+        run: |
+          set -euo pipefail
+          python3 -I tools/baseline/check_baseline.py
+          python3 -I -m unittest discover -s tools/baseline -v
+
+      # The QEMU lane's tests. The happy path needs /dev/kvm and a booted AVD
+      # (docs/android-qemu-baseline.md); here only its refusals and the
+      # invariants it asserts on its own source are exercised.
+      - name: QEMU baseline lane unit tests
+        run: python3 -I -m unittest discover -s tools/qemu -v
 
       # Host-only system deps. The Android cross-builds need none of this;
       # these are pulled in by fips's Linux-desktop dependencies when the shim
@@ -91,18 +113,25 @@ jobs:
         with:
           workspaces: shim -> target
 
-      - name: Host tests (engine, DNS, packet codecs, filter, config)
+      - name: Host tests (engine, DNS, packet codecs, filter, config, wallet, channels, selling)
         run: |
           set -euo pipefail
           export FIPS_LIBCLANG_PATH=$(llvm-config --libdir 2>/dev/null || echo /usr/lib/llvm-18/lib)
           source ./android-env.sh
+          # Selling's buyers' pings need ping sockets, which Android lets
+          # every app open and this runner only the groups named here.
+          sysctl net.ipv4.ping_group_range
+          sudo sysctl -w net.ipv4.ping_group_range="0 2147483647"
+          # With the default features, as a release builds: the wallet
+          # (docs/wallet.md; its test against a mint needs fips-exit's test
+          # mint, and is run by hand), paying by channel (docs/channels.md)
+          # and selling (docs/selling-internet.md: fips-exit's payment
+          # service linked, the phone's carrier, who is served, a buyer
+          # reaching the service).
           cd shim && cargo test --locked
-          # The wallet (docs/wallet.md), which no release builds yet: that it
-          # still builds, and its own tests. Its test against a mint needs
-          # fips-exit's test mint, and is run by hand (docs/wallet.md).
-          cargo test --locked --features wallet wallet::
-          # Paying by channel (docs/channels.md): that it still builds.
-          cargo check --locked --features channels
+          # Without them, as releases before 0.22.0 were built: that the app
+          # still builds so, and its tests.
+          cargo test --locked --no-default-features
 
   # The slow one: cross-compile every ABI, then package them into the APK.
   android:
@@ -141,20 +170,13 @@ jobs:
         with:
           workspaces: shim -> target
 
-      # Builds all three ABIs and drops the .so files into jniLibs. armeabi-v7a
+      # Builds all three ABIs, with the default features (the wallet, with
+      # its bundled SQLite compiled by the NDK, channels and selling), and
+      # drops the .so files into jniLibs. armeabi-v7a
       # is the point of the exercise: it is 32-bit and breaks on pointer-width
       # casts that the 64-bit targets accept.
       - name: Build the shim for every ABI
         run: ./build-native.sh
-
-      # The wallet (docs/wallet.md), which no release builds yet: that
-      # it still builds for the phone, on the ABI most likely to break, with
-      # its bundled SQLite compiled by the NDK.
-      - name: The wallet feature still builds for armeabi-v7a
-        run: |
-          set -euo pipefail
-          source ./android-env.sh
-          cd shim && cargo check --locked --release --features wallet --target armv7-linux-androideabi
 
       - name: Verify page alignment per ABI
         run: |
@@ -171,7 +193,7 @@ jobs:
           echo "armeabi-v7a LOAD alignment: $got"
           [ "$got" = "0x1000" ] || { echo "::error::armeabi-v7a must stay 4 KB aligned"; exit 1; }
 
-      - uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1, 2026-10-28
+      - uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0, 2026-12-11
         with:
           gradle-version: '8.7'
 

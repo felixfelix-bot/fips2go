@@ -1,0 +1,31 @@
+test wallet::tests::what_is_given_out_is_written_down_and_struck_off ... ok
+test sell::tests::a_session_pauses_and_resumes_as_the_phone_is ... ok
+test wallet::tests::words_are_twelve_and_read_back ... ok
+test sell::tests::a_session_stopped_by_hand_is_forgotten ... ok
+test sell::tests::a_start_does_not_wait_for_a_move ... ok
+test wallet::tests::what_is_set_aside_counts_once ... ok
+test sell::tests::a_start_that_fails_carried_nothing ... ok
+test sell::tests::android_nat64_prefixes_are_held_too ... ok
+test sell::tests::the_bridge_gives_selling_its_packets ... ok
+test wallet::tests::a_wallet_that_is_behind_says_so_till_it_is_restored ... ok
+
+failures:
+
+---- exit::tests::fips_carries_ipv4_in_ipv6_between_nodes stdout ----
+2026-12-26T15:28:22.242266Z  WARN fips::node::acl: Rejected peer by ACL peer=npub1frsc...52kc npub=npub1frsck5ujvzfuyqqvelq2x7mum9dwd3mdhqu3w66zt3g8j0v05avqd652kc transport_id=transport:1 remote_addr=127.0.0.1:59858 context=outbound_connect decision=denylist match
+2026-12-26T15:28:22.242432Z  WARN fips::node::lifecycle: Failed to initiate peer connection npub=npub1frsck5ujvzfuyqqvelq2x7mum9dwd3mdhqu3w66zt3g8j0v05avqd652kc alias=None error=no transport available for type: no operational transport for any of npub1frsck5ujvzfuyqqvelq2x7mum9dwd3mdhqu3w66zt3g8j0v05avqd652kc's addresses
+2026-12-26T15:28:32.248961Z  WARN fips::node::acl: Rejected peer by ACL peer=npub1frsc...52kc npub=npub1frsck5ujvzfuyqqvelq2x7mum9dwd3mdhqu3w66zt3g8j0v05avqd652kc transport_id=transport:1 remote_addr=127.0.0.1:59858 context=outbound_connect decision=denylist match
+2026-12-26T15:28:32.249358Z  WARN fips::node::peering::driver: Retry connection initiation failed peer=npub1frsc...52kc error=no transport available for type: no operational transport for any of npub1frsck5ujvzfuyqqvelq2x7mum9dwd3mdhqu3w66zt3g8j0v05avqd652kc's addresses
+
+thread 'exit::tests::fips_carries_ipv4_in_ipv6_between_nodes' (543265) panicked at src/exit.rs:1567:9:
+IPv4-in-IPv6 packet did not arrive intact at node B
+
+
+failures:
+    exit::tests::fips_carries_ipv4_in_ipv6_between_nodes
+
+test result: FAILED. 355 passed; 1 failed; 22 ignored; 0 measured; 0 filtered out; finished in 72.15s
+
+error: test failed, to rerun pass `--lib`
+error: process didn't exit successfully: `/home/c08r4d0r/.rustup/toolchains/1.94.1-x86_64-unknown-linux-gnu/bin/cargo test --tests --manifest-path /home/c08r4d0r/worktrees/t_40354552/shim/Cargo.toml --target-dir /home/c08r4d0r/worktrees/t_40354552/shim/target/llvm-cov-target --locked` (exit status: 101)
+COVERAGE-EXIT=101

@@ -38,15 +38,17 @@ The updater compares dotted numerics, so differing segment counts (`0.2` vs
 
 | Need | Where |
 |---|---|
-| Signing keystore | `~/.android-keys/fips-android-release.keystore`, referenced by gitignored `android/keystore.properties` |
-| Toolchain | Rust 1.94.1, NDK r27c, JDK 17, Gradle 8.7, SDK platform-34 |
+| Signing keystore | `~/.android-keys/fips-android-release.keystore` on the publisher's workstation (mode 600, its directory 700), referenced by gitignored `android/keystore.properties` |
+| Container engine | Docker, or Podman with `CONTAINER=podman`: the release is built in `repro/`'s container, which brings its own toolchain |
+| Signing tools | JDK 17 (`~/.local/jdk-17`), the SDK's build-tools (`apksigner`, `zipalign`) and the NDK's `llvm-readelf`, for signing and checking on the workstation |
 | GitHub CLI | `gh auth status` — needs `repo` scope |
 | Zapstore CLI | `zsp` (`~/go/bin/zsp`; on PATH via `~/.profile`). Prebuilt: `gh release download -R zapstore/zsp -p 'zsp-*-linux-amd64' -O ~/go/bin/zsp` |
 | Nostr signer | The publisher nsec in `~/.zsp-nsec` (mode 600) — see step 5. `nak` (`~/go/bin/nak`, prebuilt from `fiatjaf/nak`) for the identity link and relay checks |
 | ngit | `ngit` + `git-remote-nostr` (`cargo install ngit --locked`, run outside this repo so the pinned toolchain does not apply), for the Nostr mirror — see step 8 |
 
-Without `keystore.properties` the APKs come out **unsigned**, which the script
-does not treat as fatal. Check the signature output in step 2.
+Without `keystore.properties`, or with a key it cannot sign with,
+`release-build.sh` stops before it builds anything: it signs a probe file
+with the key first.
 
 ## 2. Bump the version and build
 
@@ -55,24 +57,42 @@ does not treat as fatal. Check the signature output in step 2.
 #   versionCode = <n+1>
 #   versionName = "<x.y.z>"
 
+git switch main && git pull --ff-only
 ./release-build.sh          # all ABIs + the universal APK
 ```
 
 Land the bump through a PR like any other change; CI cross-compiles all three
-ABIs, which is the check that matters.
+ABIs, which is the check that matters. The same PR moves what
+[`CHANGELOG.md`](CHANGELOG.md) has under `[Unreleased]` into a new
+`## [<x.y.z>] - <date>` below it, leaves `## [Unreleased]` above it empty,
+points the `[Unreleased]` link at `compare/v<x.y.z>...main` and adds a
+`[<x.y.z>]` link below it. Then build from `main` with the bump
+merged: the release is tagged at the commit that was built (step 3), and a
+squash merge gives the PR's commit another id.
+
+The build is reproducible ([`repro/README.md`](repro/README.md)):
+`release-build.sh` builds the committed `HEAD` in the build container
+(`repro/Dockerfile`; Docker, or `CONTAINER=podman`), unsigned, and signs the
+APKs here afterwards. It refuses uncommitted changes and an existing
+`dist/v<version>/`, so a published release is never overwritten. The first
+run on a machine builds the image (about 6.5 GB, mostly downloads); a build
+of all three ABIs takes about 15 minutes. The last lines name the commit
+built: that is what gets tagged.
 
 `release-build.sh` produces, into `dist/v<versionName>/`:
 
 - one signed APK per ABI + `.sha256`
 - one signed **universal** APK (all three ABIs) + `.sha256`
 - an unstripped `.so` per ABI, for symbolicating native crashes
+- `UNSIGNED-SHA256SUMS`, the container's output, for comparing with a rebuild
 
 and verifies, per APK: exactly the expected ABI(s) present, 16 KB LOAD
-alignment on 64-bit (4 KB on `armeabi-v7a`), and the signing certificate.
+alignment on 64-bit (4 KB on `armeabi-v7a`), zip alignment, the signing
+certificate, and that the signature is all the signing added (`apksigcopier
+compare`, the check a rebuild makes).
 
-> The universal APK is built **only when one run produces every ABI**.
-> `./release-build.sh arm64-v8a` skips it, deliberately: `jniLibs/` persists
-> between runs and may hold a stale `.so` from an earlier version.
+> The universal APK is built **only when one run produces every ABI**:
+> `./release-build.sh arm64-v8a` skips it.
 
 Confirm before going further:
 
@@ -94,26 +114,33 @@ only when the fips pin moved: any new direct dependency (the pubdom crates
 arrived without the fips pin moving, and 0.9.0 nearly shipped the 0.8.0
 notices) or version bump changes what is linked. The table comes from
 `cd shim && cargo tree --target aarch64-linux-android -e normal --prefix none
--f "{p}|{l}" --locked | sort -u`, one row per crate and version: strip the
+-f "{p}|{l}" --locked | LC_ALL=C sort -u`, one row per crate and version, in
+that order (the C locale's: `anstyle` before `anstyle-parse`, `0.10` before
+`0.9`; another locale reshuffles rows no dependency moved): strip the
 `(*)` (repeated subtree) and `(proc-macro)` markers, drop the shim crate
 itself, keep the git dependencies (fips, fips-pub-domains, fips-exit) in
 their own sections with their pinned rev rather than in the crates.io
 table. That is the tree of the default features, which is what a release
-builds; a release built with `SHIM_FEATURES` (the wallet, channels) links
-more, and its table is made with the same `--features`.
+builds (the wallet, channels and selling, from 0.22.0): `release-build.sh`
+refuses `SHIM_FEATURES`, since a rebuild could not tell which features a
+release had.
 Otherwise attach the existing one.
 
 ## 3. Publish the GitHub release
 
 ```bash
-gh release create v<version> --target main --title "v<version>" \
+C=<the commit release-build.sh named>    # = git rev-parse HEAD on main
+gh release create v<version> --target $C --title "v<version>" \
   --notes "$(cat notes.md)" \
   dist/v<version>/fips-android-v<version>-arm64-v8a.apk{,.sha256} \
   dist/v<version>/fips-android-v<version>-armeabi-v7a.apk{,.sha256} \
   dist/v<version>/fips-android-v<version>-x86_64.apk{,.sha256} \
   dist/v<version>/fips-android-v<version>-universal.apk{,.sha256} \
-  THIRD-PARTY-NOTICES.md
+  dist/v<version>/UNSIGNED-SHA256SUMS THIRD-PARTY-NOTICES.md
 ```
+
+The tag is what a rebuild builds (`repro/rebuild.sh` takes the commit from
+it), so it names the commit that was built, not whatever `main` is by now.
 
 **Asset names are load-bearing.** `Updater.kt` selects assets by the suffixes
 `-<abi>.apk` and `-<abi>.apk.sha256`. Renaming or omitting either silently
@@ -124,8 +151,8 @@ update", and no later release repairs it because the same mismatch recurs.
   the universal one is a first-install convenience for the release page.
 - `-universal.apk` deliberately matches no ABI suffix, so the updater never
   selects it. `release-build.sh` asserts that non-collision.
-- Never re-upload per-ABI assets over an existing release: an APK rebuild is
-  **not** byte-reproducible, so the published `.sha256` would stop matching.
+- Never re-upload per-ABI assets over an existing release: the published
+  hashes are signed on Nostr (step 6) and copied to mirrors.
 
 Verify the updater contract:
 
@@ -137,9 +164,19 @@ curl -s https://api.github.com/repos/fr34aky/fips2go/releases/latest \
 `/releases/latest` must resolve to the new tag, and each ABI must have both its
 `.apk` and `.apk.sha256`.
 
+Then rebuild the release as anyone would, from a fresh clone of GitHub and
+the published APKs:
+
+```bash
+repro/rebuild.sh <version>      # about 15 minutes; every APK must say REPRODUCED
+```
+
 ## 4. Release notes
 
-Cover: what changed, which APK to pick, and the signing fingerprint.
+Start from the version's section of [`CHANGELOG.md`](CHANGELOG.md), which
+says what changed; the notes can say more of it, but not otherwise. Then
+add which APK to pick, the signing fingerprint, and what was checked on
+which device.
 
 ```
 aa905e32bd0058874d252990abba26c78ddd8fca018195ebd1cd232a99a7a8e1
@@ -175,7 +212,11 @@ relay's ownership rule below is what made that a dead end): generate a new
 one, commit its npub as `pubkey:` in `zapstore.yaml` — the relay fetches that file from the
 repo to allowlist the key, so until it is on `main` every publish fails with
 `event pubkey is not allowed` — then redo the one-time certificate link at the
-bottom of this document. Earlier releases stay under the old pubkey; Zapstore
+bottom of this document. The app pins the publisher key too
+(`update::PUBLISHER` in `shim/src/update.rs`, held equal to `zapstore.yaml`
+by a test): with a new key, installed apps find nothing on Nostr and fall
+back to GitHub's `/releases/latest` until they run a build that names it, so
+change both in the same release. Earlier releases stay under the old pubkey; Zapstore
 users see the app as a new publisher.
 
 The allowlist is only the first gate. The relay also enforces **one publisher
@@ -199,6 +240,13 @@ nak key public "$hex" | nak encode npub        # → the pubkey: line
 credentials there.
 
 ## 6. Publish to Zapstore
+
+The in-app updater reads these events before anything else (shim
+`update.rs`): until the release is on Zapstore's relay, no installed app is
+offered it, whatever GitHub has. GitHub's `/releases/latest` is asked when
+no relay has any release of the app, and for the per-ABI APK of a newer
+release Nostr announced, since `zsp` announces only the universal one; the
+asset names and `.sha256` files of step 2 therefore still matter.
 
 ```bash
 cd ~/fips2go
@@ -322,6 +370,81 @@ asyncio.run(main())
 Check the newest `d` tag is `org.fips.android@<version>` and that the file
 event's `x` (sha256) and `size` match `dist/v<version>/` exactly.
 
+**Then send the same events to the app's other relays.** The updater asks
+`wss://relay.zapstore.dev`, `wss://nos.lol` and `wss://relay.primal.net`
+(`update::RELAYS`), so that Zapstore's relay alone does not decide whether an
+update is seen. `zsp` publishes only to Zapstore's. The events are already
+signed: this copies them as they are and needs no key.
+
+```bash
+P=20561146bd43a111168d0190c25dd3bdb9feb28ce646490443fc541a7b3c72f2   # the publisher npub, hex
+EV=dist/v<version>/nostr-events.jsonl
+nak req -k 30063 -a $P -t i=org.fips.android --limit 1 wss://relay.zapstore.dev </dev/null > $EV
+for id in $(python3 -c "import json,sys; [print(t[1]) for t in json.loads(open(sys.argv[1]).readline())['tags'] if t[0]=='e']" $EV); do
+  nak req --id $id wss://relay.zapstore.dev </dev/null
+done >> $EV
+grep -c . $EV                                    # the release and its asset(s): 2 today
+nak event wss://nos.lol wss://relay.primal.net < $EV
+```
+
+Check that the first line of `$EV` is the new release (`d` =
+`org.fips.android@<version>`) before sending, then that both relays have it:
+
+```bash
+for r in wss://nos.lol wss://relay.primal.net; do
+  nak req -k 30063 -a $P -t i=org.fips.android --limit 1 $r </dev/null \
+    | python3 -c "import json,sys; [print([t[1] for t in json.loads(l)['tags'] if t[0]=='d']) for l in sys.stdin]"
+done
+```
+
+A relay that refuses or cannot be reached costs nothing but redundancy:
+the app takes the highest version any of the three has.
+
+**And to the relay on the mesh.** A phone without internet learns of a
+release from the relays on the mesh in its Settings, of which the app seeds
+one: the relay exits publish to (`ConfigStore.DEFAULT_EXIT_MESH_RELAYS`). It
+is reached over fips, so this needs the workstation on the mesh (`fips0` up):
+
+```bash
+M=ws://npub1lx2m36mtzpvae7caw6tphqzhuyufg82y63p8lvd8n6nvkdkw0thq08hdpz.fips
+nak event $M < $EV
+nak req -k 30063 -a $P -t i=org.fips.android --limit 1 $M </dev/null \
+  | python3 -c "import json,sys; [print([t[1] for t in json.loads(l)['tags'] if t[0]=='d']) for l in sys.stdin]"
+```
+
+The APK itself reaches such a phone from a mirror on the mesh
+(`mirror/README.md`). A phone asks one only after every URL of the asset has
+failed, GitHub's and then Zapstore's CDN, and only while connected. A node
+that runs `mirror/update-mirror.sh` fetches new releases by itself.
+
+**Then copy the APK to the Blossom mirror on the mesh.** The Blossom server on
+fips-exit-vps holds nothing until it is asked to. It takes files only on a
+request signed with the publisher key (its one storage rule names that key),
+and fetches each one itself from Zapstore's CDN. Like the relay above, it is
+reached over fips. Every phone lists it by default under Settings → Power &
+updates → *Update mirrors on the mesh* (`ConfigStore.DEFAULT_UPDATE_MIRRORS`),
+so a release not copied in is one no phone without internet can get.
+
+```bash
+EV=dist/v<version>/nostr-events.jsonl          # the events saved above
+B=http://npub1tqyv8849h645keyctnvx39jdqpdtal4w8gleph2s8q34efw3ft6sndtf7r.fips:3000
+for X in $(python3 -c "import json,sys; [print(t[1]) for l in open(sys.argv[1]) for t in json.loads(l)['tags'] if t[0]=='x']" $EV); do
+  NOSTR_SECRET_KEY=$(cat ~/.zsp-nsec) nak blossom -s $B mirror https://cdn.zapstore.dev/$X </dev/null
+  curl -sI $B/$X | grep -iE '^HTTP|content-length'
+done
+```
+
+Each asset gets a JSON line with its `sha256` and `size`. The `curl` that
+follows should show `200` and the asset event's `size` exactly. A phone
+takes from the mirror only the file the signed asset event names, with that
+hash and size, so a copy that is cut short or wrong is never installed. It
+just leaves offline phones without the update. The server keeps a file for
+a year after its last download.
+
+The server fetches the file from Zapstore's CDN, which step 6 waited for. If
+the request fails anyway, check the CDN as step 6 does and run the loop again
+once it answers 200.
+
 ## 8. Sync the Nostr mirror
 
 The repository is announced on Nostr (NIP-34) by the publisher npub
@@ -337,6 +460,7 @@ when someone moves it. After the release tag exists on GitHub:
 
 ```bash
 ngit sync
+git fetch origin tag v<version> && git push nostr v<version>
 ```
 
 Nostr state is the source of truth for ngit, and a plain `ngit sync` pushes
@@ -345,26 +469,32 @@ that state *to* the servers. What makes it run the other way here is
 GitHub that is a clean fast-forward ahead is adopted into the Nostr state and
 copied to the grasp servers. Without that setting, pass `--trust-server`.
 
+That carries `main` over, but not the tag: `ngit sync` adopts only branches
+the Nostr state already has, never a tag and never a new branch. It lists the
+tag as `refs/tags/v<version> not deleted` (releasing 0.19.0), since the Nostr
+state lacks it and only `--force` would take it off GitHub. The `git push
+nostr` above puts the tag into the Nostr state and on the grasp servers. On
+GitHub, which already has it, the push changes nothing. The fetch is of that
+tag alone, so another tag that differs locally cannot stop it.
+
 Verify — all three must name the release commit, and the tag must be there:
 
 ```bash
 git ls-remote origin main v<version>
 git ls-remote nostr  main v<version>
-ngit sync --ref-name main      # → "already in sync" for all three servers
+ngit sync --ref-name main          # → "already in sync" for all three servers
+ngit sync --ref-name v<version>    # the same for the tag
 ```
 
-If the new tag did not come across (adoption is documented for refs that are
-*ahead*; a ref that is new on GitHub was not tried when this was written),
-push it through the mirror, which is a no-op on GitHub:
-
-```bash
-git fetch origin --tags && git push nostr v<version>
-```
+`git ls-remote nostr` reads the Nostr state, so it shows the tag even when a
+grasp server missed the push. The two `ngit sync --ref-name` ask the servers.
 
 - This is not only a release step: run `ngit sync` after any merge to `main`
   if the mirror should not lag until the next release.
 - `git push nostr …` also pushes to GitHub, because GitHub is a listed clone.
-  Push to `origin` as always and let `ngit sync` carry it over.
+  Push to `origin` as always and let `ngit sync` carry it over, as it does for
+  `main`. A tag, or a branch the mirror does not have yet, it never carries
+  over: push that through `nostr` as above.
 - Never pass `--force` to `ngit sync`: it deletes and force-updates refs on
   GitHub to match the Nostr state.
 - The remote is named `nostr` and `origin` is GitHub. `ngit init` sets it up

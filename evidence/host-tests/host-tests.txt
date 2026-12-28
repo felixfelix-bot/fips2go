@@ -1,0 +1,41 @@
+test wallet::tests::a_coin_exchanged_unheard_is_not_held_twice ... ok
+test wallet::tests::a_mint_is_a_web_address ... ok
+test wallet::tests::a_mint_that_hangs_is_waited_for_once ... ok
+test exit::tests::fips_carries_ipv4_in_ipv6_between_nodes ... FAILED
+test wallet::tests::a_payment_that_fails_for_being_behind_says_what_to_do ... ok
+test wallet::tests::a_restore_cut_short_says_there_may_be_more ... ok
+test wallet::tests::a_store_of_other_words_is_set_aside ... ok
+test wallet::tests::a_wallet_at_a_mint ... ignored
+test wallet::tests::a_receive_keeps_its_mint_only_where_money_may_be ... ok
+test wallet::tests::the_seed_is_the_bip39_seed_other_wallets_restore ... ok
+test sell::tests::a_session_pauses_and_resumes_as_the_phone_is ... ok
+test wallet::tests::what_is_given_out_is_written_down_and_struck_off ... ok
+test sell::tests::a_session_stopped_by_hand_is_forgotten ... ok
+test wallet::tests::words_are_twelve_and_read_back ... ok
+test sell::tests::a_start_does_not_wait_for_a_move ... ok
+test sell::tests::a_start_that_fails_carried_nothing ... ok
+test sell::tests::android_nat64_prefixes_are_held_too ... ok
+test sell::tests::the_bridge_gives_selling_its_packets ... ok
+test wallet::tests::a_wallet_that_is_behind_says_so_till_it_is_restored ... ok
+test wallet::tests::what_is_set_aside_counts_once ... ok
+test wallet::tests::what_an_earlier_run_left_is_put_right ... ok
+
+failures:
+
+---- exit::tests::fips_carries_ipv4_in_ipv6_between_nodes stdout ----
+2026-12-26T15:22:56.193731Z  WARN fips::node::acl: Rejected peer by ACL peer=npub1f82s...rxlj npub=npub1f82s5s27wqgufeh3hjaxd7em5yveesck53ngat6heceahhcftggqq5rxlj transport_id=transport:1 remote_addr=127.0.0.1:60049 context=outbound_connect decision=denylist match
+2026-12-26T15:22:56.193835Z  WARN fips::node::lifecycle: Failed to initiate peer connection npub=npub1f82s5s27wqgufeh3hjaxd7em5yveesck53ngat6heceahhcftggqq5rxlj alias=None error=no transport available for type: no operational transport for any of npub1f82s5s27wqgufeh3hjaxd7em5yveesck53ngat6heceahhcftggqq5rxlj's addresses
+2026-12-26T15:23:06.197593Z  WARN fips::node::acl: Rejected peer by ACL peer=npub1f82s...rxlj npub=npub1f82s5s27wqgufeh3hjaxd7em5yveesck53ngat6heceahhcftggqq5rxlj transport_id=transport:1 remote_addr=127.0.0.1:60049 context=outbound_connect decision=denylist match
+2026-12-26T15:23:06.197722Z  WARN fips::node::peering::driver: Retry connection initiation failed peer=npub1f82s...rxlj error=no transport available for type: no operational transport for any of npub1f82s5s27wqgufeh3hjaxd7em5yveesck53ngat6heceahhcftggqq5rxlj's addresses
+
+thread 'exit::tests::fips_carries_ipv4_in_ipv6_between_nodes' (530396) panicked at src/exit.rs:1567:9:
+IPv4-in-IPv6 packet did not arrive intact at node B
+
+
+failures:
+    exit::tests::fips_carries_ipv4_in_ipv6_between_nodes
+
+test result: FAILED. 355 passed; 1 failed; 22 ignored; 0 measured; 0 filtered out; finished in 69.17s
+
+error: test failed, to rerun pass `--lib`
+HOST-TESTS-EXIT=101

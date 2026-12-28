@@ -45,7 +45,7 @@ class SettingsFragment : Fragment() {
             view?.let {
                 Ui.snack(
                     it,
-                    "Without location, !FIPS hotspots are only joined once per connect",
+                    getString(R.string.settings_hotspot_location_denied),
                     long = true,
                 )
             }
@@ -62,7 +62,7 @@ class SettingsFragment : Fragment() {
     ) { result ->
         if (result.values.any { !it }) {
             view?.let {
-                Ui.snack(it, "Without that permission, Bluetooth stays off", long = true)
+                Ui.snack(it, getString(R.string.settings_ble_permission_denied), long = true)
             }
         }
     }
@@ -84,11 +84,24 @@ class SettingsFragment : Fragment() {
     override fun onSaveInstanceState(outState: Bundle) {
         super.onSaveInstanceState(outState)
         outState.putBoolean(STATE_ADVANCED, advancedExpanded)
+        // The Theme dropdown does not keep its text itself: after a change of
+        // language its labels are other words. Its value is kept instead.
+        view?.let { outState.putString(STATE_THEME, themeValue(it)) }
     }
 
     override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
         advancedExpanded = savedInstanceState?.getBoolean(STATE_ADVANCED) ?: false
         load(view)
+        savedInstanceState?.getString(STATE_THEME)?.let { showTheme(view, it) }
+        // Applied at once, not with Save: AppCompat keeps it, not our settings.
+        // Always passed on (a choice that changes nothing changes nothing):
+        // an app locale with no translation (zh-TW) shows as the phone's
+        // language, and choosing that must still clear it.
+        drop(view, R.id.language).setOnItemClickListener { _, _, position, _ ->
+            languageTags().getOrNull(position)?.let { AppLanguage.choose(it) }
+        }
+        // After load: a switch it disabled keeps its explanation showing.
+        InfoTips.attach(view)
         setupBootstrapDropdown(view)
         setupAdvancedToggle(view)
         sw(view, R.id.hotspot).setOnCheckedChangeListener { _, checked ->
@@ -126,6 +139,9 @@ class SettingsFragment : Fragment() {
             syncSaveButton(view)
         }
         watchForEdits(view)
+        // Only when the page is first built: after a rotation the fold is as
+        // the user left it.
+        if (savedInstanceState == null) openAdvancedOnError(view)
         // Backing out of the activity destroys unsaved edits too.
         requireActivity().onBackPressedDispatcher.addCallback(
             viewLifecycleOwner,
@@ -151,9 +167,9 @@ class SettingsFragment : Fragment() {
         val v = view ?: return false
         if (!hasUnsavedChanges(v)) return false
         MaterialAlertDialogBuilder(requireContext())
-            .setTitle("Unsaved settings")
-            .setMessage("Edits only take effect once saved (and applied on the next connect).")
-            .setPositiveButton("Save") { _, _ ->
+            .setTitle(R.string.settings_unsaved_title)
+            .setMessage(R.string.settings_unsaved_message)
+            .setPositiveButton(R.string.settings_unsaved_save) { _, _ ->
                 val theme = save(v)
                 if (!theme) Ui.snack(v, savedMessage())
                 proceed()
@@ -164,11 +180,11 @@ class SettingsFragment : Fragment() {
                     CS.applyTheme(requireContext())
                 }
             }
-            .setNegativeButton("Discard") { _, _ ->
+            .setNegativeButton(R.string.settings_unsaved_discard) { _, _ ->
                 load(v)
                 proceed()
             }
-            .setNeutralButton("Cancel", null)
+            .setNeutralButton(R.string.settings_unsaved_cancel, null)
             .show()
         return true
     }
@@ -178,9 +194,9 @@ class SettingsFragment : Fragment() {
         if (FipsVpnService.tunnelActive ||
             runCatching { FipsNative.isRunning() }.getOrDefault(false)
         ) {
-            "Saved — reconnect to apply"
+            getString(R.string.settings_saved_reconnect)
         } else {
-            "Saved"
+            getString(R.string.settings_saved)
         }
 
     /**
@@ -207,7 +223,7 @@ class SettingsFragment : Fragment() {
             val bad = CS.invalidMeshRelays(relays.text.toString())
             view.findViewById<TextInputLayout>(R.id.names_mesh_relays_layout).error =
                 if (bad.isEmpty()) null
-                else "Not a ws://npub1….fips relay, ignored: " + bad.joinToString(", ")
+                else getString(R.string.settings_mesh_relays_invalid, bad.joinToString(", "))
         }
         relays.doAfterTextChanged { showInvalid() }
         showInvalid()
@@ -216,10 +232,28 @@ class SettingsFragment : Fragment() {
             val bad = CS.invalidMeshRelays(exitRelays.text.toString())
             view.findViewById<TextInputLayout>(R.id.exit_mesh_relays_layout).error =
                 if (bad.isEmpty()) null
-                else "Not a ws://npub1….fips relay, ignored: " + bad.joinToString(", ")
+                else getString(R.string.settings_mesh_relays_invalid, bad.joinToString(", "))
         }
         exitRelays.doAfterTextChanged { showInvalidExit() }
         showInvalidExit()
+        // Kept as typed, and used only where it is an npub (CS.nostrNpub).
+        val nostrNpub = edit(view, R.id.nostr_npub)
+        val showInvalidNpub = {
+            val typed = nostrNpub.text.toString().trim()
+            view.findViewById<TextInputLayout>(R.id.nostr_npub_layout).error =
+                if (typed.isEmpty() || CS.isNpub(typed)) null else getString(R.string.hosts_error_npub)
+        }
+        nostrNpub.doAfterTextChanged { showInvalidNpub() }
+        showInvalidNpub()
+        val mirrors = edit(view, R.id.update_mirrors)
+        val showInvalidMirror = {
+            val bad = CS.invalidMirrors(mirrors.text.toString())
+            view.findViewById<TextInputLayout>(R.id.update_mirrors_layout).error =
+                if (bad.isEmpty()) null
+                else getString(R.string.settings_update_mirrors_invalid, bad.joinToString(", "))
+        }
+        mirrors.doAfterTextChanged { showInvalidMirror() }
+        showInvalidMirror()
         // Witnesses: invalid lines, a list without a mesh relay to read
         // attestations from, and a k no list could reach are each a silent
         // no-op in the shim — say so here.
@@ -237,26 +271,36 @@ class SettingsFragment : Fragment() {
             // agree with it.
             val valid = CS.combinedWitnesses(typed, hosts)
             val added = valid.size - typed.size
-            fromHosts.text = if (added > 0) "$WITNESSES_FROM_HOSTS_LABEL (adds $added)"
-                else WITNESSES_FROM_HOSTS_LABEL
+            fromHosts.text =
+                if (added > 0) getString(R.string.settings_names_witnesses_from_hosts_adds, added)
+                else getString(R.string.settings_names_witnesses_from_hosts)
             val relays = CS.invalidMeshRelays(relays.text.toString()).isEmpty() &&
                 relays.text.toString().lines().any { CS.normalizeMeshRelay(it) != null }
             view.findViewById<TextInputLayout>(R.id.names_witnesses_layout).error = when {
-                bad.isNotEmpty() -> "Not an npub1… key, ignored: " + bad.joinToString(", ")
+                bad.isNotEmpty() ->
+                    getString(R.string.settings_names_witnesses_invalid, bad.joinToString(", "))
                 valid.isNotEmpty() && !relays ->
-                    "Attestations are read from the mesh relays above; add one"
+                    getString(R.string.settings_names_witnesses_no_relay)
                 else -> null
             }
             val threshold = CS.parseAttestationThreshold(k.text.toString())
-            view.findViewById<TextInputLayout>(R.id.names_attestation_k_layout).error = when {
-                valid.isNotEmpty() && threshold > valid.size ->
-                    "More than the ${valid.size} witness(es) listed: attestations can never count"
-                // With the proof path closed, witnesses are the only way a
-                // domain never seen verifies offline.
-                !sw(view, R.id.names_dnssec).isChecked && (valid.isEmpty() || threshold == 0) ->
-                    "DNSSEC is off: without witnesses nothing verifies a new domain offline"
-                else -> null
-            }
+            view.findViewById<TextInputLayout>(R.id.names_attestation_k_layout).error =
+                if (valid.isNotEmpty() && threshold > valid.size) {
+                    resources.getQuantityString(
+                        R.plurals.settings_names_attestation_k_too_high, valid.size, valid.size
+                    )
+                } else {
+                    null
+                }
+            // With the proof path closed, witnesses are the only way a domain
+            // never seen verifies offline. Said under the switch, which is
+            // where it is turned off: the witnesses sit in Advanced, folded.
+            val noProof =
+                !sw(view, R.id.names_dnssec).isChecked && (valid.isEmpty() || threshold == 0)
+            view.findViewById<TextView>(R.id.names_dnssec_summary).text = getString(
+                if (noProof) R.string.settings_names_attestation_k_no_dnssec
+                else R.string.settings_names_dnssec_summary
+            )
         }
         witnesses.doAfterTextChanged { showWitnessState() }
         k.doAfterTextChanged { showWitnessState() }
@@ -279,8 +323,8 @@ class SettingsFragment : Fragment() {
             val gone = CS.forgetNamesPins(requireContext())
             Ui.snack(
                 v,
-                if (gone) "Verified domains forgotten; reconnect to apply"
-                else "No verified domains stored"
+                if (gone) getString(R.string.settings_names_pins_forgotten)
+                else getString(R.string.settings_names_no_pins)
             )
         }
         syncSaveButton(view)
@@ -325,6 +369,8 @@ class SettingsFragment : Fragment() {
             CS.namesWitnessesFromHosts(requireContext()) ||
             e(R.id.names_mesh_relays) != p.getString(CS.NAMES_MESH_RELAYS, "") ||
             e(R.id.exit_mesh_relays) != p.getString(CS.EXIT_MESH_RELAYS, "") ||
+            e(R.id.nostr_npub) != p.getString(CS.NOSTR_NPUB, "") ||
+            e(R.id.update_mirrors) != p.getString(CS.UPDATE_MIRRORS, "") ||
             e(R.id.names_witnesses) != p.getString(CS.NAMES_WITNESSES, "") ||
             CS.parseAttestationThreshold(e(R.id.names_attestation_k)) !=
             p.getInt(CS.NAMES_ATTESTATION_K, CS.DEF_NAMES_ATTESTATION_K) ||
@@ -342,8 +388,52 @@ class SettingsFragment : Fragment() {
             p.getInt(CS.WORKER_THREADS, CS.DEF_WORKER_THREADS) ||
             e(R.id.log_level).ifEmpty { CS.DEF_LOG_LEVEL } !=
             p.getString(CS.LOG_LEVEL, CS.DEF_LOG_LEVEL) ||
-            e(R.id.theme).ifEmpty { CS.DEF_THEME } != CS.theme(requireContext())
+            themeValue(view) != CS.theme(requireContext())
     }
+
+    /** The Theme dropdown's entries, in [CS.THEMES]' order, in the user's language. */
+    private fun themeLabels(): List<String> = CS.THEMES.map {
+        getString(
+            when (it) {
+                "light" -> R.string.settings_theme_light
+                "system" -> R.string.settings_theme_system
+                else -> R.string.settings_theme_dark
+            }
+        )
+    }
+
+    private fun showTheme(view: View, value: String) {
+        val themes = themeLabels()
+        drop(view, R.id.theme).setSimpleItems(themes.toTypedArray())
+        drop(view, R.id.theme).setText(themes[CS.THEMES.indexOf(value).coerceAtLeast(0)], false)
+    }
+
+    /** The Language dropdown's entries: "" for the phone's language, then each translation. */
+    private fun languageTags(): List<String> = listOf("") + AppLanguage.available(requireContext())
+
+    /** Each language by its own name, so it can be found from any other. */
+    private fun showLanguage(view: View) {
+        val tags = languageTags()
+        // Each name runs in the screen's direction, isolated: on its own, a
+        // name in another script aligns to its side (فارسی to the right in
+        // English) and, on a right-to-left screen, "中文 (…)" loses its ")".
+        val rtl = resources.configuration.layoutDirection == View.LAYOUT_DIRECTION_RTL
+        val mark = if (rtl) "\u200F" else "\u200E"
+        val labels = tags.map {
+            if (it.isEmpty()) getString(R.string.settings_language_system)
+            else "$mark\u2068${AppLanguage.name(it)}\u2069"
+        }
+        drop(view, R.id.language).setSimpleItems(labels.toTypedArray())
+        drop(view, R.id.language).setText(labels[tags.indexOf(AppLanguage.chosen(tags))], false)
+        // Every translation so far is a machine's: its own resources say so.
+        view.findViewById<View>(R.id.language_machine).visibility =
+            if (resources.getBoolean(R.bool.translation_by_machine)) View.VISIBLE else View.GONE
+    }
+
+    /** The stored value ([CS.THEMES]) of the entry the Theme dropdown shows. */
+    private fun themeValue(view: View): String =
+        CS.THEMES.getOrNull(themeLabels().indexOf(edit(view, R.id.theme).text.toString().trim()))
+            ?: CS.DEF_THEME
 
     private fun edit(view: View, id: Int) = view.findViewById<EditText>(id)
     private fun sw(view: View, id: Int) = view.findViewById<MaterialSwitch>(id)
@@ -351,6 +441,26 @@ class SettingsFragment : Fragment() {
     // Dropdown fields need setText(value, false) — plain setText would run the
     // autocomplete filter and shrink the dropdown to the current value.
     private fun drop(view: View, id: Int) = view.findViewById<MaterialAutoCompleteTextView>(id)
+
+    /**
+     * Advanced holds the technical fields (the mesh relays, witnesses, update
+     * mirrors): one that shows an error (the watchers in [watchForEdits] have
+     * just checked them) opens it, so the error is not hidden behind a fold.
+     * Every error there is a value the shim would drop or that cannot work;
+     * an advisory belongs outside, by what it is about (DNSSEC off is said
+     * under its switch).
+     */
+    private fun openAdvancedOnError(view: View) {
+        val content = view.findViewById<LinearLayout>(R.id.advanced_content)
+        fun hasError(v: View): Boolean = when (v) {
+            is TextInputLayout -> v.error != null
+            is ViewGroup -> (0 until v.childCount).any { hasError(v.getChildAt(it)) }
+            else -> false
+        }
+        if (!advancedExpanded && hasError(content)) {
+            setAdvancedExpanded(content, view.findViewById(R.id.advanced_chevron), true)
+        }
+    }
 
     /** Expand/collapse the Advanced group, flipping the chevron with it. */
     private fun setupAdvancedToggle(view: View) {
@@ -367,7 +477,10 @@ class SettingsFragment : Fragment() {
         content.visibility = if (expanded) View.VISIBLE else View.GONE
         chevron.rotation = if (expanded) 180f else 0f
         chevron.contentDescription =
-            if (expanded) "Collapse advanced settings" else "Expand advanced settings"
+            getString(
+                if (expanded) R.string.settings_advanced_collapse
+                else R.string.settings_advanced_expand
+            )
     }
 
     /**
@@ -381,8 +494,10 @@ class SettingsFragment : Fragment() {
      */
     private fun setupBootstrapDropdown(view: View) {
         val dd = drop(view, R.id.bootstrap_server)
+        // Dropdown entry for a manually configured peer.
+        val custom = getString(R.string.settings_bootstrap_custom)
         dd.setSimpleItems(
-            (CS.BOOTSTRAP_PEERS.map { it.name } + CS.BOOTSTRAP_CUSTOM).toTypedArray()
+            (CS.BOOTSTRAP_PEERS.map { it.name } + custom).toTypedArray()
         )
         val npubField = edit(view, R.id.peer_npub)
         val endpointField = edit(view, R.id.peer_endpoint)
@@ -396,7 +511,7 @@ class SettingsFragment : Fragment() {
         // entry matches nothing, so the fields cannot vanish mid-edit.
         val syncSelection = {
             val match = matchedPeer()
-            dd.setText(match?.name ?: CS.BOOTSTRAP_CUSTOM, false)
+            dd.setText(match?.name ?: custom, false)
             customGroup.visibility = if (match == null) View.VISIBLE else View.GONE
         }
         syncSelection()
@@ -424,12 +539,11 @@ class SettingsFragment : Fragment() {
     private fun load(view: View) {
         val p = CS.prefs(requireContext())
         view.findViewById<TextView>(R.id.nostr_discovery_summary).text =
-            "Also try to link to nodes that announce themselves on the Nostr relays, not " +
-                "only the bootstrap servers, so the mesh can stay reachable with every " +
-                "bootstrap server down. At most ${CS.DEF_NOSTR_DISCOVERY_MAX_PEERS} such " +
-                "links, each a short heartbeat every 20 seconds (10 with Battery saver " +
-                "off) — and often fewer: many announcements are from nodes that no longer " +
-                "answer."
+            resources.getQuantityString(
+                R.plurals.settings_nostr_discovery_info,
+                CS.DEF_NOSTR_DISCOVERY_MAX_PEERS,
+                CS.DEF_NOSTR_DISCOVERY_MAX_PEERS,
+            )
         edit(view, R.id.peer_npub).setText(p.getString(CS.PEER_NPUB, ""))
         edit(view, R.id.peer_endpoint).setText(p.getString(CS.PEER_ENDPOINT, ""))
         drop(view, R.id.peer_transport)
@@ -439,6 +553,8 @@ class SettingsFragment : Fragment() {
         edit(view, R.id.inbound_ports).setText(p.getString(CS.INBOUND_PORTS, ""))
         edit(view, R.id.names_mesh_relays).setText(p.getString(CS.NAMES_MESH_RELAYS, ""))
         edit(view, R.id.exit_mesh_relays).setText(p.getString(CS.EXIT_MESH_RELAYS, ""))
+        edit(view, R.id.nostr_npub).setText(p.getString(CS.NOSTR_NPUB, ""))
+        edit(view, R.id.update_mirrors).setText(p.getString(CS.UPDATE_MIRRORS, ""))
         edit(view, R.id.names_witnesses).setText(p.getString(CS.NAMES_WITNESSES, ""))
         edit(view, R.id.names_attestation_k)
             .setText(p.getInt(CS.NAMES_ATTESTATION_K, CS.DEF_NAMES_ATTESTATION_K).toString())
@@ -466,8 +582,8 @@ class SettingsFragment : Fragment() {
         edit(view, R.id.worker_threads)
             .setText(p.getInt(CS.WORKER_THREADS, CS.DEF_WORKER_THREADS).toString())
         drop(view, R.id.log_level).setText(p.getString(CS.LOG_LEVEL, CS.DEF_LOG_LEVEL), false)
-        drop(view, R.id.theme).setSimpleItems(CS.THEMES.toTypedArray())
-        drop(view, R.id.theme).setText(CS.theme(requireContext()), false)
+        showTheme(view, CS.theme(requireContext()))
+        showLanguage(view)
     }
 
     /** Persists every field; `true` when the theme changed, which the caller applies. */
@@ -496,6 +612,8 @@ class SettingsFragment : Fragment() {
             )
             .putString(CS.NAMES_MESH_RELAYS, edit(view, R.id.names_mesh_relays).text.toString().trim())
             .putString(CS.EXIT_MESH_RELAYS, edit(view, R.id.exit_mesh_relays).text.toString().trim())
+            .putString(CS.NOSTR_NPUB, edit(view, R.id.nostr_npub).text.toString().trim())
+            .putString(CS.UPDATE_MIRRORS, edit(view, R.id.update_mirrors).text.toString().trim())
             .putString(CS.NAMES_WITNESSES, edit(view, R.id.names_witnesses).text.toString().trim())
             .putInt(
                 CS.NAMES_ATTESTATION_K,
@@ -512,18 +630,14 @@ class SettingsFragment : Fragment() {
                 CS.LOG_LEVEL,
                 edit(view, R.id.log_level).text.toString().trim().ifEmpty { CS.DEF_LOG_LEVEL }
             )
-            .putString(
-                CS.THEME,
-                edit(view, R.id.theme).text.toString().trim().ifEmpty { CS.DEF_THEME }
-            )
+            .putString(CS.THEME, themeValue(view))
             .apply()
         return theme != CS.theme(requireContext())
     }
 
     private companion object {
         const val STATE_ADVANCED = "advanced_expanded"
-        /** Must match the switch's text in fragment_settings.xml. */
-        const val WITNESSES_FROM_HOSTS_LABEL = "Trust my Mesh names as witnesses"
+        const val STATE_THEME = "theme"
 
         /** Every persisted widget; [watchForEdits] must see all of them. */
         val SWITCHES = intArrayOf(
@@ -535,7 +649,8 @@ class SettingsFragment : Fragment() {
         val TEXT_FIELDS = intArrayOf(
             R.id.peer_npub, R.id.peer_endpoint, R.id.peer_transport, R.id.inbound_ports,
             R.id.worker_threads, R.id.log_level, R.id.theme, R.id.names_mesh_relays, R.id.exit_mesh_relays,
-            R.id.names_witnesses, R.id.names_attestation_k,
+            R.id.nostr_npub,
+            R.id.names_witnesses, R.id.names_attestation_k, R.id.update_mirrors,
         )
     }
 }

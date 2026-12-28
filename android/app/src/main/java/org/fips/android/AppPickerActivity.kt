@@ -100,10 +100,11 @@ class AppPickerActivity : AppCompatActivity() {
 
         val toolbar = findViewById<MaterialToolbar>(R.id.toolbar)
         toolbar.setNavigationOnClickListener { finish() }
+        InfoTips.onToolbar(toolbar, getString(R.string.apps_intro))
         val showCount = {
             toolbar.subtitle = when (selected.size) {
-                0 -> "None selected"
-                else -> "${selected.size} selected"
+                0 -> getString(R.string.apps_none_selected)
+                else -> resources.getQuantityString(R.plurals.apps_selected, selected.size, selected.size)
             }
         }
         showCount()

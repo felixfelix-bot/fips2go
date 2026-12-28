@@ -14,7 +14,7 @@ fips checkout. Everything else the app needs it takes through upstream's own
 embedder seams: the app-owned TUN, the UDP socket handover, the BLE radio
 slot, the netmon trigger and the control socket.
 
-- **Identity**: generated in Rust (`deriveIdentity`); the nsec is encrypted
+- **Identity**: generated in Rust (`generateIdentity`); the nsec is encrypted
   with a non-exportable Android Keystore key (`SecureStore`/`IdentityStore`).
   The node's fips address is the tunnel address.
 - **Tunnel**: routes `fd00::/8` plus full clearnet (`0.0.0.0/0`, and `::/0`
@@ -82,12 +82,17 @@ slot, the netmon trigger and the control socket.
   publish to (or the user's own relays alone, if they named any) only
   while Android reports a validated Internet; and the local network for three
   seconds by mDNS (`_fips-exit._udp`, whose TXT record carries a
-  fips-exit's signed advert in pieces). That last listens on the Wi-Fi's
-  or Ethernet's interface alone, the one `ConnectivityManager` names (one
-  with the INTERNET capability first, so not the FIPS Hotspot's local-only
-  second connection while there is another), under a Wi-Fi multicast lock
-  held for the search alone, and not at all on mobile data; if mDNS cannot
-  be held to that interface, the network is not listened to. Every advert, heard on a relay or on the network, counts
+  fips-exit's signed advert in pieces). That last listens on the
+  interfaces of every Wi-Fi and Ethernet `ConnectivityManager` names (the
+  phone's own Wi-Fi, the FIPS Hotspot's local-only `!FIPS` connection
+  beside it, a Wi-Fi with no internet) and on those alone, with an mDNS
+  daemon for each (a daemon keeps one record of a name, and two networks
+  can each have an exit of the same name), under a Wi-Fi multicast lock
+  held for the search alone, and not at all on mobile data; a network
+  mDNS cannot be held to is not listened to. An announcement heard on two
+  networks is read once, by its event's id; only signed adverts count
+  toward the most read (500), so what anyone announces unsigned hides
+  nothing. Every advert, heard on a relay or on the network, counts
   only if its author, the exit, signed it; one heard on the network is
   marked *Announced on this network*, which proves nothing of where the
   exit is.

@@ -1,0 +1,217 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Spanish translation of values/strings_shop.xml, made by machine.
+     Corrections are welcome: https://github.com/fr34aky/fips2go -->
+<resources>
+
+    <string name="shop_back">Atrás</string>
+    <string name="shop_title">Comprar acceso</string>
+    <string name="shop_title_buy_at">Comprar en %1$s</string>
+    <string name="shop_qr_description">Código QR de lo que hay que pagar</string>
+    <string name="shop_open_in_wallet">Abrir en una billetera</string>
+    <string name="shop_copy">Copiar</string>
+    <string name="shop_packages_about">Lo que vende el nodo de salida, según dice él mismo, consultado a través de la malla. Se paga con un token Cashu de un mint que acepte, o con Lightning o bitcoin desde una billetera tuya: esta app no guarda dinero. Entregar lo comprado depende del nodo de salida; no hay reembolsos.</string>
+    <string name="shop_packages_about_wallet">Lo que vende el nodo de salida, según dice él mismo, consultado a través de la malla. Se paga con un token Cashu de un mint que acepte (de la billetera de esta app, o pegado desde otra), o con Lightning o bitcoin desde una billetera tuya. Entregar lo comprado depende del nodo de salida; no hay reembolsos.</string>
+    <string name="shop_choose_header">Elige un paquete</string>
+    <string name="shop_terms_line">Pago en bitcoin · sin reembolsos</string>
+    <string name="shop_terms_info">Sobre comprar aquí</string>
+    <string name="shop_price_short">%1$s sat por GB</string>
+    <string name="shop_where_price">%1$s · %2$s</string>
+    <plurals name="shop_days">
+        <item quantity="one">%d día</item>
+        <item quantity="many">%d días</item>
+        <item quantity="other">%d días</item>
+    </plurals>
+    <string name="shop_price_pill">%1$s sat</string>
+    <string name="shop_pay_sheet_title">%1$s · %2$s · %3$s sat</string>
+    <string name="shop_pay_with">Pagar con</string>
+    <string name="shop_way_lightning_sub">Desde cualquier billetera Lightning</string>
+    <string name="shop_way_wallet">Billetera de la app</string>
+    <string name="shop_way_wallet_sub">%1$s sat en mints que acepta este nodo de salida</string>
+    <string name="shop_way_wallet_sub_plain">Desde la billetera de esta app</string>
+    <string name="shop_way_token">Token Cashu</string>
+    <string name="shop_way_token_sub">Pega uno de tu billetera</string>
+    <string name="shop_way_onchain_sub">Más lento: espera una confirmación</string>
+    <string name="shop_left">Quedan %1$s</string>
+    <string name="shop_package_line">Paquete %1$s · %2$s</string>
+    <string name="shop_package_line_until">Paquete %1$s · %2$s · hasta %3$s</string>
+    <string name="shop_meter_short">Usado desde %1$s: %2$s (salida) · %3$s (este teléfono)</string>
+    <string name="shop_meter_short_shared">Usado desde %1$s: %2$s (salida, todos los miembros) · %3$s (este teléfono)</string>
+    <string name="shop_your_package_header">Tu paquete</string>
+    <string name="shop_use_on_this_phone">Usarlo en este teléfono</string>
+    <string name="shop_take_phone_out">Sacar este teléfono</string>
+    <string name="shop_show_key">Mostrar su clave</string>
+
+    <string name="shop_connect_first">Conéctate primero a la malla: el nodo de salida se consulta a través de ella.</string>
+    <string name="shop_asking_exit">Consultando el nodo de salida…</string>
+    <string name="shop_exit_not_asked">No se pudo consultar el nodo de salida: %1$s</string>
+
+    <string name="shop_phone_in_package">Este teléfono está en el paquete %1$s: %2$s, quedan %3$s</string>
+    <string name="shop_phone_in_package_until">Este teléfono está en el paquete %1$s: %2$s, quedan %3$s, hasta %4$s</string>
+    <string name="shop_phone_ipv6_only">%1$s. Solo se transporta por IPv6: otro cliente tiene la dirección interna de este teléfono</string>
+    <string name="shop_sells_nothing_now">Ahora mismo no vende ningún paquete (puede que su mint no esté disponible).</string>
+    <string name="shop_sells_nothing">No vende ningún paquete.</string>
+    <string name="shop_pay_lightning">Lightning</string>
+    <string name="shop_pay_onchain">On-chain</string>
+
+    <!-- Paying as you go, through a payment channel. -->
+    <string name="shop_channel_asking">Pago por uso: consultando el nodo de salida…</string>
+    <string name="shop_channel_error">Pago por uso: %1$s</string>
+    <string name="shop_channel_none">Pago por uso: este nodo de salida no acepta canales de pago por ahora.</string>
+    <string name="shop_channel_offer">Pago por uso: puedes bloquear hasta %1$d sat de la billetera de esta app en un canal con este nodo de salida, durante entre %2$d y %3$d horas. El canal paga los bytes a medida que se usan, un poco por adelantado; lo que no haya pagado vuelve a la billetera al cerrarlo, o íntegro cuando vence, haga lo que haga el nodo de salida.</string>
+    <string name="shop_channel_open_action">Abrir un canal</string>
+    <string name="shop_channel_state_open">Un canal en %1$s: abierto. Vence: %2$s.</string>
+    <string name="shop_channel_state_locked">Un canal en %1$s: bloqueado en el mint y aún no aceptado por el nodo de salida. Vence: %2$s.</string>
+    <string name="shop_channel_state_locking">Un canal en %1$s: bloqueándose en el mint. Vence: %2$s.</string>
+    <string name="shop_channel_paid_bought">Pagados %1$d de %2$d sat, con los que se compraron %3$s.</string>
+    <string name="shop_channel_package_left">Paquete %1$s: quedan %2$s (%3$s).</string>
+    <string name="shop_channel_paid">Pagados %1$d de %2$d sat.</string>
+    <string name="shop_channel_not_heard">El nodo de salida no respondió: %1$s</string>
+    <string name="shop_channel_keeping">Pagando según el uso: una comprobación cada medio minuto, mientras la app está en marcha.</string>
+    <string name="shop_channel_pay_more">Pagar más</string>
+    <string name="shop_channel_keep_stop">Dejar de pagar según el uso</string>
+    <string name="shop_channel_keep_start">Pagar según el uso</string>
+    <string name="shop_channel_go_on">Continuar</string>
+    <string name="shop_close">Cerrar</string>
+    <string name="shop_hint_sat">sat</string>
+    <string name="shop_channel_open_message">Cuánto de la billetera bloquear en él, como máximo %1$d sat. Las comisiones del mint por bloquearlo y cerrarlo salen de esa cantidad.</string>
+    <string name="shop_open">Abrir</string>
+    <string name="shop_cancel">Cancelar</string>
+    <string name="shop_making_token">Creando un token en la billetera de esta app…</string>
+    <string name="shop_making_token_offline">Sin internet: pagando con monedas de la billetera de esta app; el cambio vuelve…</string>
+    <string name="shop_wallet_no_internet">Este teléfono no tiene internet y no se puede contactar con la mint de la billetera.</string>
+    <string name="shop_change_came">%1$d sat volvieron a la billetera como cambio.</string>
+    <string name="shop_change_to_come">El cambio aún no ha vuelto: la billetera se lo pedirá a la mint cuando el teléfono vuelva a tener internet.</string>
+    <string name="shop_channel_locking_offering">Bloqueándolo en el mint y ofreciéndolo al nodo de salida…</string>
+    <string name="shop_token_back">%1$s El token ha vuelto a la billetera.</string>
+    <string name="shop_channel_opened">El canal está abierto: ya puede pagar bytes.</string>
+    <string name="shop_channel_pay_title">Pagar más a través del canal</string>
+    <string name="shop_channel_pay_message">Le quedan %1$d sat por pagar. Lo que se paga compra bytes al precio del nodo de salida.</string>
+    <string name="shop_pay">Pagar</string>
+    <string name="shop_channel_paid_more">Pagados %1$d sat más.</string>
+    <string name="shop_channel_close_title">¿Cerrar el canal?</string>
+    <string name="shop_channel_close_message">El nodo de salida cobra en el mint lo que se le pagó, y lo que no, vuelve a la billetera. Después se puede abrir otro.</string>
+    <string name="shop_channel_closing">Pidiendo al nodo de salida que lo cierre…</string>
+    <string name="shop_channel_over">El canal ha terminado: han vuelto %1$d sat.</string>
+    <string name="shop_channel_over_bringing">El canal ha terminado: han vuelto %1$d sat. Pasándolos a la billetera…</string>
+    <string name="shop_channel_aside_title">¿Apartar el canal?</string>
+    <string name="shop_channel_aside_message">No se pudo cerrar: %1$s\n\nSi se aparta, ya nada pregunta por él y se puede abrir otro. Su clave y lo que bloqueó se siguen guardando en este teléfono, con lo que no se haya gastado; no se recupera por sí solo.</string>
+    <string name="shop_channel_aside_confirm">Apartarlo</string>
+    <string name="shop_channel_aside_done">El canal está apartado.</string>
+    <string name="shop_leave_it">Dejarlo así</string>
+    <string name="shop_channel_home">%1$d sat de un canal volvieron a la billetera.</string>
+    <string name="shop_channel_home_failed">Lo que volvió de un canal no entró en la billetera: %1$s</string>
+
+    <!-- Buying a package. -->
+    <string name="shop_add_title">¿Añadir a tu paquete?</string>
+    <string name="shop_add_message">Sus bytes pueden ir al paquete cuya clave guarda este teléfono, o formar un paquete propio.</string>
+    <string name="shop_add_to_it">Añadir a ese</string>
+    <string name="shop_add_new">Uno nuevo</string>
+    <string name="shop_token_title">Pagar con un token Cashu</string>
+    <string name="shop_token_message">Pega un token de tu billetera, de un mint que acepte el nodo de salida, por el valor del precio del paquete. El mismo token otra vez es la misma compra.</string>
+    <string name="shop_paying_token">Pagando con el token…</string>
+    <string name="shop_paid">Pagado: llegaron %1$d sat.</string>
+    <string name="shop_paid_fee">Pagado: llegaron %1$d sat tras la comisión del mint de %2$d sat.</string>
+    <string name="shop_paid_again">Pagado: llegaron %1$d sat (este token ya lo había comprado antes).</string>
+    <string name="shop_paid_fee_again">Pagado: llegaron %1$d sat tras la comisión del mint de %2$d sat (este token ya lo había comprado antes).</string>
+    <string name="shop_wallet_paid">Pagado desde la billetera de esta app: llegaron %1$d sat.</string>
+    <string name="shop_wallet_paid_fee">Pagado desde la billetera de esta app: llegaron %1$d sat tras la comisión del mint de %2$d sat.</string>
+    <string name="shop_wallet_paid_again">Pagado desde la billetera de esta app: llegaron %1$d sat (este token ya lo había comprado antes).</string>
+    <string name="shop_wallet_paid_fee_again">Pagado desde la billetera de esta app: llegaron %1$d sat tras la comisión del mint de %2$d sat (este token ya lo había comprado antes).</string>
+    <string name="shop_added_to_package">Añadido al paquete %1$s.</string>
+    <string name="shop_new_package">Paquete %1$s.</string>
+    <string name="shop_key_not_kept">SU CLAVE NO SE HA GUARDADO (%1$s): %2$s — anótala.</string>
+    <string name="shop_key_kept">Su clave se guarda en este teléfono.</string>
+    <string name="shop_key_not_had">No se obtuvo su clave (%1$s).</string>
+    <string name="shop_key_none_kept">No hay ninguna clave suya guardada en este teléfono.</string>
+    <string name="shop_tokens_given">Recibidos tokens de reporte por %1$d sat: guardados en este teléfono, para reportar un problema con este nodo de salida.</string>
+    <string name="shop_tokens_waiting">Sus tokens de reporte aún no están firmados: se vuelven a pedir la próxima vez que se abra la tienda de este nodo de salida.</string>
+    <string name="shop_tokens_none_exit">Este nodo de salida no dio tokens de reporte por esta compra: no se puede reportar un problema con ella.</string>
+    <string name="shop_tokens_none">No se pidieron tokens de reporte (no respondió ningún relé con las claves del nodo de salida para ellos, o el reloj de este teléfono está mal): no se puede reportar un problema con esta compra.</string>
+
+    <!-- This app's own wallet. -->
+    <string name="shop_wallet_loading">Billetera de esta app…</string>
+    <string name="shop_wallet_open">Abrir la billetera</string>
+    <string name="shop_wallet_none">Billetera de esta app: todavía no hay ninguna. Una vez creada en la pantalla de la billetera, paga aquí con un token de un mint que acepte este nodo de salida.</string>
+    <string name="shop_wallet_unreadable">No se pudo leer la billetera de esta app: %1$s</string>
+    <string name="shop_wallet_holds">La billetera de esta app contiene %1$d sat, %2$d de ellos en mints que acepta este nodo de salida.</string>
+    <string name="shop_wallet_token_unknown">No se sabe si llegó un token de %1$d sat para el paquete %2$s. El mismo token otra vez es la misma compra; o recupéralo en la pantalla de la billetera.</string>
+    <string name="shop_wallet_send_again">Volver a enviarlo</string>
+    <string name="shop_wallet_pay_title">¿Pagar desde la billetera de esta app?</string>
+    <string name="shop_wallet_pay_message">%1$d sat por %2$s, como token de un mint que acepte este nodo de salida, más la comisión del mint por canjearlo. No hay reembolsos.</string>
+    <string name="shop_sending_again">Volviendo a enviar el token…</string>
+    <string name="shop_resend_add_message">Si el token no llegó la primera vez, sus bytes pueden ir al paquete cuya clave guarda este teléfono, o formar un paquete propio. Si llegó, compró lo que compró entonces.</string>
+    <string name="shop_paying_wallet_token">Pagando con el token de la billetera…</string>
+    <string name="shop_token_kept">%1$s Se guarda en la billetera: vuelve a enviarlo desde aquí.</string>
+    <string name="shop_refused_not_taken_back">Rechazado: %1$s. El token no se recuperó (%2$s): consulta la pantalla de la billetera.</string>
+    <string name="shop_refused_taken_back">Rechazado: %1$s. El token se recuperó en la billetera: %2$d sat.</string>
+
+    <!-- Paying an order: a Lightning invoice or a bitcoin address. -->
+    <string name="shop_asking_invoice">Pidiendo una factura…</string>
+    <string name="shop_asking_address">Pidiendo una dirección…</string>
+    <plurals name="shop_order_title">
+        <item quantity="one">%1$s: %2$s, %3$d día, por %4$d sat</item>
+        <item quantity="many">%1$s: %2$s, %3$d de días, por %4$d sat</item>
+        <item quantity="other">%1$s: %2$s, %3$d días, por %4$d sat</item>
+    </plurals>
+    <string name="shop_order_onchain">Envía %1$d sat a esta dirección. Lo que se confirme compra a esa tarifa, sea cual sea la parte que llegue.</string>
+    <string name="shop_order_onchain_by">Envía %1$d sat a esta dirección. Lo que se confirme compra a esa tarifa, sea cual sea la parte que llegue antes de %2$s.</string>
+    <string name="shop_order_invoice">Paga esta factura de %1$d sat desde una billetera Lightning.</string>
+    <string name="shop_order_invoice_by">Paga esta factura de %1$d sat desde una billetera Lightning antes de %2$s.</string>
+    <string name="shop_order_late">Según el reloj de este teléfono ya ha vencido: uno de los dos relojes está mal.</string>
+    <string name="shop_order_waiting">Esperando el pago…</string>
+    <string name="shop_order_checking">Ya no se puede pagar. Se sigue buscando lo que se pagó a tiempo…</string>
+    <string name="shop_order_expired">El pedido venció y no se pagó nada por él.</string>
+    <string name="shop_no_wallet_app">Ninguna billetera de este teléfono lo abre: cópialo</string>
+    <string name="shop_clip_address">dirección</string>
+    <string name="shop_clip_invoice">factura</string>
+    <string name="shop_copied">Copiado</string>
+
+    <!-- The package whose key this phone keeps. -->
+    <string name="shop_package_empty">No hay nadie en él.</string>
+    <string name="shop_remove">Quitar</string>
+    <string name="shop_key_title">Paquete %1$s</string>
+    <string name="shop_key_message">Su clave:\n\n%1$s\n\nQuien la tenga ve quién está en el paquete, puede sacar miembros y añadirle más. Dásela a otro dispositivo tuyo para meterlo también en el paquete.</string>
+    <string name="shop_clip_package_key">clave del paquete</string>
+    <string name="shop_key_copied">Clave copiada</string>
+    <string name="shop_reports_header">Reportes</string>
+    <string name="shop_report">Reportar un problema</string>
+    <string name="shop_report_none">Ninguna compra aquí tiene tokens de reporte.</string>
+    <string name="shop_report_waiting">Los tokens de reporte de una compra aquí aún no están firmados: se vuelven a pedir la próxima vez que se abra la tienda de este nodo de salida.</string>
+    <string name="shop_report_due">Reporte «%1$s» del %2$s, respaldado por %3$d sat: sale a partir del %4$s.</string>
+    <string name="shop_report_sent">Reporte «%1$s» del %2$s, respaldado por %3$d sat: enviado el %4$s.</string>
+    <string name="shop_report_not_sent">Reporte «%1$s» del %2$s, respaldado por %3$d sat: no enviado, porque caducó o el anterior salió mientras se hacía. Repórtalo de nuevo para reemplazarlo.</string>
+    <string name="report_title">Reportar un problema con este nodo de salida</string>
+    <string name="report_about">El reporte va a relés públicos de Nostr con una clave propia, nunca con la npub de este teléfono, y lleva tokens de reporte de una compra aquí, para que quien lo lea sepa que fue pagado. Sale dentro de 2 a 26 horas, a una hora elegida al azar. Los relés ven la dirección IP de este teléfono.</string>
+    <string name="report_problem_unreachable">Inalcanzable</string>
+    <string name="report_problem_unreachable_about">Aceptó el pago y no se pudo alcanzar.</string>
+    <string name="report_problem_not_served">No servido</string>
+    <string name="report_problem_not_served_about">Dejó de transportar tráfico mientras el paquete aún tenía datos y tiempo.</string>
+    <string name="report_problem_broken">Averiado</string>
+    <string name="report_problem_broken_about">Se alcanzó, pero nada pasó a través de él, o no se respondieron los nombres.</string>
+    <string name="report_problem_advert_wrong">Anuncio falso</string>
+    <string name="report_problem_advert_wrong_about">Lo que dice de sí mismo no es cierto: su país o su velocidad.</string>
+    <string name="report_day">El día en que ocurrió (UTC)</string>
+    <string name="report_send">Reportar</string>
+    <string name="report_made">Reporte «%1$s» del %2$s hecho, respaldado por tokens de reporte por %3$d sat. Sale a relés públicos a partir del %4$s.</string>
+    <string name="report_replaces">Reemplaza el reporte hecho antes.</string>
+    <string name="report_not_made">No se hizo el reporte: %s</string>
+    <string name="shop_report_named">Con el nombre de %s.</string>
+    <string name="report_withdraw">Retirar</string>
+    <string name="report_withdrawn">Retirado: no se enviará.</string>
+    <string name="report_withdraw_sent">Ya salió hacia los relés: no se puede retirar, solo reemplazar con un reporte posterior.</string>
+    <string name="report_not_withdrawn">No se retiró: %s</string>
+    <string name="report_name">Poner tu nombre</string>
+    <string name="report_name_title">¿Poner tu nombre a este reporte?</string>
+    <string name="report_name_about">Se le pide a tu firmador de Nostr tu clave pública y luego que firme un nombre para este reporte. Todos los que lean el reporte verán que tu clave compró en este nodo de salida, y quienes te siguen verán tu nombre junto a él. Una vez enviado, no se puede retirar. Nunca es la clave fips de este teléfono, que el nodo de salida conoce.</string>
+    <string name="report_name_continue">Continuar</string>
+    <string name="report_name_rejected">El firmador no firmó: no se puso ningún nombre al reporte.</string>
+    <string name="report_name_failed">No se pudo consultar al firmador: no se puso ningún nombre al reporte.</string>
+    <string name="report_named_with">Tu nombre sale hacia los relés con el reporte, a partir del %s.</string>
+    <string name="report_named_alone">Tu nombre sale hacia los relés por sí solo, a partir del %s.</string>
+    <string name="report_name_own">Esa es la propia clave fips de este teléfono, que el nodo de salida conoce: un nombre es el de tu propia clave de Nostr, nunca el del nodo.</string>
+    <string name="report_name_not_made">No se puso ningún nombre al reporte: %s</string>
+    <string name="shop_order_title_term">%1$s: %2$s, %3$s, por %4$d sat</string>
+    <string name="shop_paused">Este nodo de salida está en pausa: no vende nada ni da salida a nadie hasta que continúe. Un paquete que tenga termina más tarde, tanto como dure la pausa.</string>
+    <string name="shop_channel_paused">El nodo de salida está en pausa: no se paga nada por adelantado hasta que continúe.</string>
+    <string name="shop_channel_full">El nodo de salida no tiene sitio para más ahora mismo: no se paga nada por adelantado hasta que lo tenga.</string>
+</resources>

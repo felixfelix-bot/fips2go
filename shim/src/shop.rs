@@ -13,8 +13,12 @@
 //!
 //! - the terms are of the version this app knows, and say they are the
 //!   exit that was asked for;
-//! - an order is for the price the terms named for its package, waits to be
-//!   paid, and is paid the way that was asked;
+//! - the terms asked for at the purchase name the price, size and days
+//!   the screen showed for the package, or no token is sent and no order
+//!   made (a token of this app's wallet sent again is the same purchase,
+//!   and is not held to them);
+//! - an order is for that price, waits to be paid, and is paid the way
+//!   that was asked;
 //! - an invoice asks for exactly that many sat (read out of the invoice),
 //!   and an address is written as one.
 //!
@@ -27,6 +31,7 @@
 //! package is managed by its key only: the exit tells neither to a node
 //! that has lost it.
 
+use std::collections::HashMap;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
@@ -36,6 +41,8 @@ use std::time::Duration;
 use fips_exit_proto as proto;
 use serde_json::{Value, json};
 
+use crate::tokens;
+
 /// The terms' format this app knows.
 const TERMS: u64 = 1;
 /// The longest token an exit reads.
@@ -43,6 +50,9 @@ pub const MAX_TOKEN: usize = 24 * 1024;
 /// Orders and keys remembered for an exit: the newest.
 const ORDERS: usize = 20;
 const KEYS: usize = 32;
+/// Purchases remembered for an exit, the sat each paid into which package:
+/// the newest. As fips-exit-pay keeps them.
+const BOUGHT: usize = 100;
 /// How often the same is sent again where it is not known what became of
 /// it: the same token is the same purchase, and the same order asked for
 /// again within a minute is the same order.
@@ -51,6 +61,12 @@ pub(crate) const TRIES: usize = 4;
 const MEMBERS: usize = 32;
 /// How long to wait before the same is sent again.
 pub const PACE: Duration = Duration::from_secs(2);
+/// How often a paid order whose tokens are not signed yet is asked about
+/// again, by the app that waited for its payment: as fips-exit-pay does.
+const TOKEN_LOOKS: usize = 3;
+/// How many purchases still waiting for their tokens are asked about each
+/// time the terms are read ([`Shop::tokens_waited`]).
+const TOKENS_WAITED: usize = 3;
 /// What is kept is changed by one call at a time, in this process: the
 /// screen's calls run on threads of their own. Asking an exit for a new key
 /// is under it too, since a key asked for replaces the one before.
@@ -138,6 +154,7 @@ pub fn forget_meter(npub: &str) {
 const STATES: [&str; 4] = ["waiting", "checking", "paid", "expired"];
 
 /// What the exit answered, or why there is no answer.
+#[derive(Debug)]
 pub struct Answer {
     pub status: u16,
     pub body: Value,
@@ -430,6 +447,82 @@ impl Kept {
         })
     }
 
+    /// Keep that `sat` were paid into `package` by `by`, an order or a
+    /// channel: each purchase once, the same told again taking the place of
+    /// what was kept of it (a channel's as its balance grows); nothing of a
+    /// name not as the exit's are, or of nothing paid. What the list of
+    /// exits weighs each package by (`exitfind.rs`): the history holds no
+    /// amounts. As fips-exit-pay's `Kept::keep_bought`.
+    pub fn keep_bought(&self, package: &str, by: &str, sat: u64) -> Result<(), String> {
+        if !is_package_id(package) || by.is_empty() || by.len() > 128 || sat == 0 {
+            return Ok(());
+        }
+        let entry = json!({ "package": package, "by": by, "sat": sat });
+        let kept = self.read();
+        if kept["bought"]
+            .as_array()
+            .is_some_and(|bought| bought.contains(&entry))
+        {
+            return Ok(());
+        }
+        self.change(|kept| {
+            let mut bought: Vec<Value> = kept["bought"].as_array().cloned().unwrap_or_default();
+            bought.retain(|b| b["by"] != by);
+            bought.push(entry);
+            let from = bought.len().saturating_sub(BOUGHT);
+            kept["bought"] = Value::Array(bought.split_off(from));
+        })
+    }
+
+    /// The sat paid into each package, as kept.
+    pub fn bought(&self) -> HashMap<String, u64> {
+        let mut paid: HashMap<String, u64> = HashMap::new();
+        for b in self.read()["bought"].as_array().into_iter().flatten() {
+            if let (Some(package), Some(sat)) = (
+                b["package"].as_str().filter(|id| is_package_id(id)),
+                b["sat"].as_u64(),
+            ) {
+                let sum = paid.entry(package.to_string()).or_default();
+                *sum = sum.saturating_add(sat);
+            }
+        }
+        paid
+    }
+
+    /// What is kept to report with ([`crate::tokens`]): an entry for each
+    /// purchase that asked for tokens, or was made without them.
+    pub fn reports(&self) -> Vec<Value> {
+        self.read()["reports"].as_array().cloned().unwrap_or_default()
+    }
+
+    /// Change what is kept to report with as `change` does, whole or not at
+    /// all, at `now`; then drop what is older than [`tokens::KEPT_FOR`], and
+    /// the oldest past [`tokens::ENTRIES`]. As fips-exit-pay's
+    /// `Kept::change_reports`: a report still to go out is kept until it has
+    /// gone, or until it expires.
+    pub fn change_reports<T>(&self, now: u64, change: impl FnOnce(&mut Vec<Value>) -> T) -> Result<T, String> {
+        let mut given = None;
+        self.change(|kept| {
+            let mut reports: Vec<Value> = kept["reports"].as_array().cloned().unwrap_or_default();
+            given = Some(change(&mut reports));
+            let since = now.saturating_sub(tokens::KEPT_FOR);
+            let going = |kept: &Value| {
+                kept["due"].is_u64()
+                    && kept["reported"]["created_at"]
+                        .as_u64()
+                        .is_some_and(|at| at.saturating_add(tokens::KEPT_FOR) > now)
+            };
+            reports.retain(|kept| kept["at"].as_u64().is_some_and(|at| at >= since) || going(kept));
+            // The oldest first, of those with nothing to go.
+            while reports.len() > tokens::ENTRIES {
+                let oldest = reports.iter().position(|kept| !going(kept)).unwrap_or(0);
+                reports.remove(oldest);
+            }
+            kept["reports"] = Value::Array(reports);
+        })?;
+        given.ok_or_else(|| "nothing was changed".into())
+    }
+
     /// The order `id` as it was kept when it was made.
     pub fn order(&self, id: &str) -> Option<Value> {
         self.read()["orders"]
@@ -451,15 +544,97 @@ pub struct Shop<'a> {
     pub now: u64,
     /// How long to wait before the same is sent again: [`PACE`].
     pub pace: Duration,
+    /// The exit's key, read from its npub: without it no tokens are asked
+    /// for ([`crate::tokens`]).
+    pub exit: Option<[u8; 32]>,
+    /// The certificates of token keys of a period, as the relays give them:
+    /// not yet checked, and how many relays answered, of how many were asked
+    /// ([`crate::tokens::certificates`]).
+    pub certificates: &'a dyn Fn(u64) -> (Vec<Value>, usize, usize),
+}
+
+/// What a purchase asks of tokens (fips-exit's docs/reputation.md, *At
+/// purchase*), as fips-exit-pay plans it.
+enum Plan {
+    /// Kept under this report key, and asked for.
+    Asking(String),
+    /// A token sent again: what it asked for the first time, kept under
+    /// this report key.
+    Again(String),
+    /// Bought without tokens: why, and whether that is the exit's doing.
+    Without(String, bool),
+    /// Nothing asked, and nothing kept.
+    Unasked,
+}
+
+/// What the kept `entry` of a purchase has to report with, for a screen:
+/// `asked` (waiting for the payment), `waiting` (paid, not signed yet),
+/// `given` with how many tokens for how many sat, or `none` with why and
+/// whether that is the exit's doing.
+pub(crate) fn tokens_shown(entry: &Value) -> Value {
+    if tokens::waits(entry) {
+        return match entry["package"].is_string() {
+            true => json!({ "state": "waiting" }),
+            false => json!({ "state": "asked" }),
+        };
+    }
+    match entry["tokens"].as_array().map_or(0, Vec::len) {
+        0 => json!({ "state": "none", "why": text(entry, "why", 120), "by_exit": entry["by_exit"] == true }),
+        count => json!({ "state": "given", "count": count, "sat": entry["sat"].as_u64().unwrap_or(0) }),
+    }
+}
+
+/// The packages a paid exit's terms offer, each with its term: those whose
+/// term is in days (`packages`), then those whose term is in seconds
+/// (`packages_seconds`, a phone's of hours, which an exit from before does
+/// not say). One whose term is not there as it should be is none. In that
+/// order, which the screen, the price and the purchase all go by: the
+/// first of an id is the one.
+fn offers(terms: &Value) -> Vec<(&Value, proto::Term)> {
+    let list = |key: &str| terms[key].as_array().map(Vec::as_slice).unwrap_or_default();
+    let number = |o: &Value, key: &str| o[key].as_u64().and_then(|n| u32::try_from(n).ok());
+    let days = list("packages")
+        .iter()
+        .filter_map(|o| Some((o, proto::Term::Days(number(o, "days")?))));
+    let seconds = list("packages_seconds")
+        .iter()
+        .filter_map(|o| Some((o, proto::Term::Seconds(number(o, "seconds")?))));
+    days.chain(seconds).collect()
 }
 
 /// A paid exit's terms as the app shows them; and the price of `package`
 /// in them, in sat.
 fn price_in(terms: &Value, package: &str) -> Option<u64> {
-    let offers = terms["packages"].as_array()?;
-    offers.iter().find(|o| o["id"].as_str() == Some(package))?["sat"]
-        .as_u64()
-        .filter(|sat| *sat > 0)
+    offer_in(terms, package).map(|(sat, ..)| sat)
+}
+
+/// The price in sat, the bytes and the term of `package` in `terms`, as
+/// [`Shop::terms`] shows them: the first offer of that id, with a price.
+fn offer_in(terms: &Value, package: &str) -> Option<(u64, u64, proto::Term)> {
+    let offers = offers(terms);
+    let (o, term) = offers.iter().find(|(o, _)| o["id"].as_str() == Some(package))?;
+    let sat = o["sat"].as_u64().filter(|sat| *sat > 0)?;
+    Some((sat, o["bytes"].as_u64()?, *term))
+}
+
+/// A package's term as the app reads it: `days`, or `seconds` for one
+/// whose term is in seconds.
+fn term_json(term: proto::Term) -> (&'static str, u32) {
+    match term {
+        proto::Term::Days(days) => ("days", days),
+        proto::Term::Seconds(seconds) => ("seconds", seconds),
+    }
+}
+
+/// What a purchase is held to ([`Shop::buy`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Shown {
+    /// The package as the screen showed it: price in sat, bytes, term.
+    Offer { sat: u64, bytes: u64, term: proto::Term },
+    /// A token of this app's wallet sent again: the same purchase as when
+    /// it was first sent, which the exit may have taken already. The exit
+    /// knows the token; what the terms say now does not change it.
+    Again,
 }
 
 /// An order that waits to be paid, read before it is shown as something to
@@ -540,32 +715,24 @@ impl Shop<'_> {
     pub fn terms(&self, counted: &dyn Fn() -> Option<(u64, u64)>) -> Result<Value, Stop> {
         let terms = self.terms_of()?;
         let counted = counted();
+        self.tokens_waited();
         let exit = &terms["exit"];
-        let packages: Vec<Value> = terms["packages"]
-            .as_array()
-            .into_iter()
-            .flatten()
+        let offered = offers(&terms);
+        let packages: Vec<Value> = offered
+            .iter()
             .take(proto::MAX_PACKAGES * 2)
             .enumerate()
-            .filter_map(|(at, o)| {
-                let (id, bytes, sat, days) = (
-                    o["id"].as_str()?,
-                    o["bytes"].as_u64()?,
-                    o["sat"].as_u64()?,
-                    o["days"].as_u64()?,
-                );
+            .filter_map(|(at, (o, term))| {
+                let (id, bytes, sat) = (o["id"].as_str()?, o["bytes"].as_u64()?, o["sat"].as_u64()?);
                 // Shown as it is, or not at all: an id that tidies to
                 // another, or repeats one before it, could have the screen
                 // show one package's price and buy another's
                 // ([`price_in`] takes the first).
-                let first = terms["packages"]
-                    .as_array()?
-                    .iter()
-                    .position(|p| p["id"].as_str() == Some(id))
-                    == Some(at);
+                let first = offered.iter().position(|(p, _)| p["id"].as_str() == Some(id)) == Some(at);
                 let shown = id == proto::tidy(id, proto::MAX_PACKAGE_ID);
+                let (unit, count) = term_json(*term);
                 (first && shown && !id.is_empty() && sat > 0)
-                    .then(|| json!({ "id": id, "bytes": bytes, "sat": sat, "days": days }))
+                    .then(|| json!({ "id": id, "bytes": bytes, "sat": sat, unit: count }))
             })
             .collect();
         let methods: Vec<&str> = terms["methods"]
@@ -606,6 +773,12 @@ impl Shop<'_> {
             "packages": packages,
             "methods": methods,
             "mints": mints,
+            // A token worth more is taken, and the rest given back: what a
+            // wallet with no internet pays with.
+            "change": terms["change"].as_bool() == Some(true),
+            // The exit is paused: it sells nothing, and carries nobody, till
+            // it goes on; a package it holds ends later by the pause.
+            "paused": terms["paused"].as_bool() == Some(true),
             "you": { "address": text(you, "address", 45), "package": package },
             "meter": match (&package, counted) {
                 (Some(p), Some((counted, since))) if is_package_id(p["id"].as_str().unwrap_or_default()) => {
@@ -622,14 +795,46 @@ impl Shop<'_> {
 
     /// Buy `package`, paid by `method`: with `token`, or by an invoice or an
     /// address the exit gives. `add`: to the package whose key is kept,
-    /// not a new one.
+    /// not a new one. `shown`: the package as the screen showed it.
+    ///
+    /// The terms are asked for again here, and the package is bought only
+    /// at the price, size and days that were shown: before, the order was
+    /// held to the price in the terms asked for now, so an exit could show
+    /// 64 sat and then answer the purchase with terms, order and invoice all
+    /// for 50,000, or show 1 GB for 30 days and sell 1 MB for a day. Where
+    /// the package is not the one shown, no token is sent and nothing is
+    /// shown to be paid. A token sent [`Shown::Again`] is held to none of
+    /// it.
     pub fn buy(
         &self,
         package: &str,
         method: &str,
         token: Option<&str>,
         add: bool,
+        shown: Shown,
     ) -> Result<Value, Stop> {
+        self.buy_giving(package, method, token, add, shown, None)
+    }
+
+    /// The same, with outputs for the change of a token worth more than the
+    /// price (`{"outputs"}`, fips-exit `docs/paying-offline.md`): the answer
+    /// carries the mint's signatures on them, for the wallet that made them.
+    pub fn buy_giving(
+        &self,
+        package: &str,
+        method: &str,
+        token: Option<&str>,
+        add: bool,
+        shown: Shown,
+        change: Option<&Value>,
+    ) -> Result<Value, Stop> {
+        match shown {
+            Shown::Offer { sat: 0, .. } => return Err(failed("no price was shown for it: nothing is bought")),
+            Shown::Again if !(method == "cashu" && token.is_some()) => {
+                return Err(failed("only a token is sent again"));
+            }
+            _ => {}
+        }
         let key = match add {
             true => Some(
                 self.kept
@@ -646,50 +851,315 @@ impl Shop<'_> {
             _ => return Err(failed("paid how? a token, an invoice or an address")),
         };
         let terms = self.terms_of()?;
-        let price =
-            price_in(&terms, package).ok_or_else(|| failed("the exit sells no such package"))?;
-        let takes = terms["methods"]
-            .as_array()
-            .is_some_and(|m| m.iter().any(|w| w == method));
-        if !takes {
-            return Err(failed("the exit does not take that way of paying just now"));
+        let mut price = 0;
+        if let Shown::Offer { sat, bytes, term } = shown {
+            let offer =
+                offer_in(&terms, package).ok_or_else(|| failed("the exit sells no such package"))?;
+            price = offer.0;
+            if price != sat {
+                return Err(failed(format!(
+                    "the exit asks {price} sat for it now, not the {sat} sat shown: nothing is paid. Look at \
+                     its terms again"
+                )));
+            }
+            if offer != (sat, bytes, term) {
+                return Err(failed(format!(
+                    "the exit sells it as {} bytes for {} now, not as shown: nothing is paid. Look at its terms \
+                     again",
+                    offer.1, offer.2
+                )));
+            }
+            let takes = terms["methods"]
+                .as_array()
+                .is_some_and(|m| m.iter().any(|w| w == method));
+            if !takes {
+                return Err(failed("the exit does not take that way of paying just now"));
+            }
+        }
+        if shown == Shown::Again {
+            // Held to none of it: the price is only what tokens are asked
+            // for where nothing was kept of its purchase, as the exit signs
+            // them for the package's price.
+            price = offer_in(&terms, package).map_or(0, |offer| offer.0);
         }
         let mut order = json!({ "package": package, "method": method });
         if let Some(key) = &key {
             order["key"] = json!(key);
         }
+        if let Some(change) = change.filter(|_| token.is_some()) {
+            order["change"] = change.clone();
+        }
+        let plan = self.plan(&terms, price, token.as_deref(), &mut order);
         match token {
             Some(token) => {
                 order["token"] = json!(token);
-                self.buy_with_token(&order)
+                self.buy_with_token(&order, &plan, price)
             }
-            None => self.buy_by_order(&order, price, method, package),
+            None => self.buy_by_order(&order, price, method, package, &plan),
+        }
+    }
+
+    /// What this purchase asks of tokens, with the order it is to send as
+    /// `order`: where the exit's terms name the key set of its certificate
+    /// on the relays, blinded messages for its `price`, kept before they are
+    /// sent. A token sent before sends what it sent then, or none where that
+    /// was answered; one sent again whose purchase kept nothing (its tokens
+    /// were refused, say) asks for new ones, at the package's price in the
+    /// terms now.
+    fn plan(&self, terms: &Value, price: u64, token: Option<&str>, order: &mut Value) -> Plan {
+        let Some(exit) = self.exit else { return Plan::Unasked };
+        if let Some(id) = token.map(tokens::token_id)
+            && let Some(kept) = self.kept.reports().into_iter().find(|kept| kept["token"] == id.as_str())
+        {
+            if let Some(sent) = tokens::asked_again(&kept) {
+                order["tokens"] = sent;
+            }
+            return Plan::Again(kept["report"].as_str().unwrap_or_default().to_string());
+        }
+        if price == 0 {
+            return Plan::Unasked;
+        }
+        let found = match self.certified(terms, &exit) {
+            Ok(found) => found,
+            Err((why, by_exit)) => return Plan::Without(why.into(), by_exit),
+        };
+        let Some((mut entry, sent)) = tokens::asking(price, &exit, &found, self.now) else {
+            return Plan::Without("its price is given no tokens".into(), true);
+        };
+        let report = entry["report"].as_str().unwrap_or_default().to_string();
+        if let Some(id) = token.map(tokens::token_id) {
+            entry["token"] = json!(id);
+        }
+        // What unblinds the signatures is kept before they are asked for,
+        // or they are not asked for.
+        match self.kept.change_reports(self.now, |reports| reports.push(entry)) {
+            Ok(()) => {
+                order["tokens"] = sent;
+                Plan::Asking(report)
+            }
+            Err(why) => {
+                tracing::warn!(error = %why, "no tokens asked for: what unblinds them cannot be kept");
+                Plan::Unasked
+            }
+        }
+    }
+
+    /// The exit's certificate of the key set its `terms` name, from the
+    /// relays; or why tokens are not to be asked for, and whether that is
+    /// the exit's doing.
+    pub(crate) fn certified(&self, terms: &Value, exit: &[u8; 32]) -> Result<tokens::Found, (&'static str, bool)> {
+        let named = tokens::named(terms);
+        if let Some((period, _)) = &named
+            && !tokens::current(*period, self.now)
+        {
+            return Err(("the exit's terms name token keys of another period (or this phone's clock is wrong)", false));
+        }
+        let period = named
+            .as_ref()
+            .map_or_else(|| proto::tokens::period_of(self.now), |(period, _)| *period);
+        let (events, answered, _) = (self.certificates)(period);
+        match tokens::among(&events, exit, period, named.as_ref().map(|(_, keys)| keys.as_str())) {
+            tokens::Certified::Same(found) => Ok(found),
+            tokens::Certified::Other => Err(("the exit's token keys are not those on the relays", true)),
+            tokens::Certified::Nothing if named.is_none() => Err(("the exit gives no tokens", true)),
+            // The exit's doing only where a relay answered: else this
+            // phone's network may reach none.
+            tokens::Certified::Nothing => Err(("no relay has the exit's certificate of its token keys", answered > 0)),
+        }
+    }
+
+    /// What was kept for a purchase under the report key `report`, dropped:
+    /// the purchase was not made.
+    fn forget_report(&self, report: &str) {
+        if !report.is_empty() {
+            self.forget(|kept| kept["report"] == report);
+        }
+    }
+
+    /// What was kept for purchases here that `which` picks, dropped;
+    /// nothing written where it picks none.
+    fn forget(&self, which: impl Fn(&Value) -> bool) {
+        if self.kept.reports().iter().any(&which) {
+            let _ = self
+                .kept
+                .change_reports(self.now, |reports| reports.retain(|kept| !which(kept)));
+        }
+    }
+
+    /// Order `id` ended, and nothing was paid for it: what was kept for its
+    /// tokens is dropped.
+    fn order_ended(&self, id: &str) {
+        self.forget(|kept| kept["order"] == id && !kept["package"].is_string());
+    }
+
+    /// What a purchase `plan` says once it is made, as `by` (its token's id,
+    /// or its order) names it: one without tokens is kept so, once.
+    fn made_without(&self, plan: &Plan, by: (&str, &str), price: u64) {
+        let Plan::Without(why, by_exit) = plan else { return };
+        let (field, id) = by;
+        if id.is_empty() || self.kept.reports().iter().any(|kept| kept[field] == id) {
+            return;
+        }
+        let mut entry = tokens::without(price, self.now, why, *by_exit);
+        entry[field] = json!(id);
+        let _ = self.kept.change_reports(self.now, |reports| reports.push(entry));
+    }
+
+    /// What `answer`, which says the purchase is paid, gives to report with:
+    /// the purchase kept under `by` (its token's id, or its order) is now of
+    /// `package`, and its tokens, where they came, are checked. Where they
+    /// are not signed yet and the app `waited` for the payment, the order
+    /// `order` is asked about again, a few times. What came of it, for the
+    /// screen ([`tokens_shown`]); None where nothing was kept of it.
+    pub(crate) fn tokens_came(&self, by: (&str, &str), order: &str, package: &str, answer: &Value, waited: bool) -> Option<Value> {
+        let (field, id) = by;
+        let exit = self.exit?;
+        let mut answer = answer.clone();
+        let mut looks = 0;
+        loop {
+            let kept = self.kept.reports();
+            let entry = kept.iter().rev().find(|kept| kept[field] == id)?;
+            if !tokens::waits(entry)
+                && entry["package"] == package
+                && (entry["order"] == order || !is_order_id(order))
+            {
+                return Some(tokens_shown(entry));
+            }
+            let given = self.kept.change_reports(self.now, |reports| {
+                let entry = reports.iter_mut().rev().find(|kept| kept[field] == id)?;
+                if is_order_id(order) {
+                    entry["order"] = json!(order);
+                }
+                if is_package_id(package) {
+                    entry["package"] = json!(package);
+                }
+                let given = tokens::given(entry, answer.get("tokens"), &exit);
+                Some((given, tokens_shown(entry)))
+            });
+            match given {
+                Ok(Some((tokens::Given::NotYet, _))) if waited && looks < TOKEN_LOOKS && is_order_id(order) => {
+                    looks += 1;
+                    std::thread::sleep(self.pace);
+                    match (self.ask)("GET", &format!("/v1/orders/{order}"), None) {
+                        Ok(asked) if asked.status == 200 && asked.body["order"] == order => answer = asked.body,
+                        _ => looks = TOKEN_LOOKS,
+                    }
+                }
+                Ok(Some((_, shown))) => return Some(shown),
+                Ok(None) => return None,
+                Err(why) => return Some(json!({ "state": "not_kept", "why": why })),
+            }
+        }
+    }
+
+    /// Tokens still waited for, asked for again by the order that names
+    /// them: the exit signs a paid order's in the background, so the screen
+    /// may have stopped asking before they were signed, or the order may
+    /// have been paid once the screen was closed. And an order kept without
+    /// tokens that was not paid yet: once it is, it counts as a purchase of
+    /// its package. The newest few, each time the terms are read; an order
+    /// that ended unpaid, or that the exit no longer knows, drops what was
+    /// kept for it, and one not paid yet is asked about again the next time.
+    fn tokens_waited(&self) {
+        if self.exit.is_none() {
+            return;
+        }
+        let orders: Vec<String> = self
+            .kept
+            .reports()
+            .iter()
+            .rev()
+            .filter(|kept| tokens::waits(kept) || !kept["package"].is_string())
+            .filter_map(|kept| kept["order"].as_str().filter(|order| is_order_id(order)).map(str::to_string))
+            .take(TOKENS_WAITED)
+            .collect();
+        for order in orders {
+            // The exit away: the rest wait for the next time too.
+            let Ok(asked) = (self.ask)("GET", &format!("/v1/orders/{order}"), None) else { return };
+            if asked.status == 404 {
+                self.order_ended(&order);
+                continue;
+            }
+            if asked.status != 200 || asked.body["order"] != order.as_str() {
+                continue;
+            }
+            match asked.body["state"].as_str() {
+                Some("paid") => {
+                    let package = text(&asked.body["package"], "id", 20);
+                    let _ = self.tokens_came(("order", &order), &order, &package, &asked.body, false);
+                }
+                Some("expired") => self.order_ended(&order),
+                _ => {}
+            }
         }
     }
 
     /// The same token is the same purchase, however often it is sent: where
     /// the answer is lost, or the exit does not know yet, it is sent again.
-    fn buy_with_token(&self, order: &Value) -> Result<Value, Stop> {
+    ///
+    /// What was kept for its tokens stays for the same token sent again, but
+    /// where the token is known to be untouched: nothing sent, or every
+    /// answer a refusal of what was asked. The exit answers a token it took
+    /// with that purchase before it looks at anything else, so a refusal of
+    /// the tokens themselves (other keys, by now) says the token is untouched
+    /// too: what was kept for them is dropped then, and the same again asks
+    /// for new ones.
+    fn buy_with_token(&self, order: &Value, plan: &Plan, price: u64) -> Result<Value, Stop> {
         let mut why = String::new();
+        // Whether an attempt may have reached the exit's wallet, as far as
+        // this app can tell.
+        let mut touched = false;
+        let untouched = |said: String| {
+            if let Plan::Asking(report) = plan {
+                self.forget_report(report);
+            }
+            Err(failed(said))
+        };
         for attempt in 0..TRIES {
             if attempt > 0 {
                 std::thread::sleep(self.pace);
             }
             let answer = match (self.ask)("POST", "/v1/orders", Some(order)) {
                 Ok(answer) => answer,
-                Err(Failed::NotSent(said)) if attempt == 0 => return Err(failed(said)),
+                Err(Failed::NotSent(said)) if attempt == 0 => return untouched(said),
+                Err(Failed::Refused(said)) if !touched => return untouched(said),
                 Err(Failed::Refused(said)) => return Err(failed(said)),
                 Err(f) => {
+                    touched = true;
                     why = f.said().to_string();
                     continue;
                 }
             };
             if answer.status == 200 {
-                return Ok(self.bought(&answer.body));
+                let mut shown = self.bought(&answer.body);
+                let token = tokens::token_id(order["token"].as_str().unwrap_or_default());
+                let made = text(&answer.body, "order", 20);
+                let package = text(&answer.body["package"], "id", 20);
+                self.made_without(plan, ("token", &token), price);
+                if !matches!(plan, Plan::Unasked)
+                    && let Some(tokens) = self.tokens_came(("token", &token), &made, &package, &answer.body, false)
+                {
+                    shown["tokens"] = tokens;
+                }
+                return Ok(shown);
             }
-            if !["not-yet", "try-again", "under-way"].contains(&code_of(&answer)) {
-                return Err(failed(refusal(&answer)));
+            let code = code_of(&answer);
+            if ["token-keys", "tokens"].contains(&code) {
+                if let Plan::Asking(report) | Plan::Again(report) = plan {
+                    self.forget_report(report);
+                }
+                return Err(failed(format!(
+                    "{}. The token is untouched: the same again asks for new tokens",
+                    refusal(&answer)
+                )));
             }
+            if !["not-yet", "try-again", "under-way"].contains(&code) {
+                return match touched || answer.status >= 500 {
+                    true => Err(failed(refusal(&answer))),
+                    false => untouched(refusal(&answer)),
+                };
+            }
+            touched = true;
             why = refusal(&answer);
         }
         Err(waiting(format!(
@@ -698,11 +1168,25 @@ impl Shop<'_> {
         )))
     }
 
+    /// The keys the exit's mints that give change sign with now (`GET
+    /// /v1/mints/keys`): what a wallet with no internet makes its change in.
+    pub fn mint_keys(&self) -> Result<Value, Stop> {
+        match (self.ask)("GET", "/v1/mints/keys", None) {
+            Ok(answer) if answer.status == 200 => Ok(answer.body),
+            Ok(answer) => Err(failed(refusal(&answer))),
+            Err(f) => Err(failed(f.said())),
+        }
+    }
+
     /// A purchase by token, done: what arrived, the package, and its key,
     /// kept, where this purchase made one.
     fn bought(&self, bought: &Value) -> Value {
         forget_meter(self.npub);
         let package = text(&bought["package"], "id", 20);
+        let paid = bought["paid_sat"].as_u64().unwrap_or(0);
+        let _ = self
+            .kept
+            .keep_bought(&package, &text(bought, "order", 20), paid);
         let key = bought["key"]
             .as_str()
             .filter(|k| is_key(k) && is_package_id(&package));
@@ -716,6 +1200,8 @@ impl Shop<'_> {
             "key": key,
             "kept": kept.as_ref().map(|k| k.is_ok()),
             "not_kept": kept.and_then(|k| k.err()),
+            // The mint's signatures on the wallet's change, for it to unblind.
+            "change": bought.get("change").filter(|change| change.is_object()),
         })
     }
 
@@ -727,7 +1213,50 @@ impl Shop<'_> {
         price: u64,
         method: &str,
         offer: &str,
+        plan: &Plan,
     ) -> Result<Value, Stop> {
+        let made = self.order_made(asked, price, method, offer);
+        if let (Plan::Asking(report), Err(_)) = (plan, &made) {
+            self.forget_report(report);
+        }
+        let (order, id, kept) = made?;
+        let mut shown = self.order_shown(&order, method, true);
+        if let Err(why) = kept {
+            shown["not_kept"] = json!(why);
+        }
+        match plan {
+            Plan::Asking(report) => {
+                let named = self.kept.change_reports(self.now, |reports| {
+                    let kept = reports.iter_mut().find(|kept| kept["report"] == report.as_str())?;
+                    kept["order"] = json!(id);
+                    Some(tokens_shown(kept))
+                });
+                match named {
+                    Ok(Some(tokens)) => shown["tokens"] = tokens,
+                    // Not written beside it: this purchase will have none.
+                    _ => self.forget_report(report),
+                }
+            }
+            Plan::Without(..) => {
+                self.made_without(plan, ("order", &id), price);
+                if let Some(kept) = self.kept.reports().iter().rev().find(|kept| kept["order"] == id.as_str()) {
+                    shown["tokens"] = tokens_shown(kept);
+                }
+            }
+            _ => {}
+        }
+        Ok(shown)
+    }
+
+    /// Ask for the order, read it, and write it down: the order, its name,
+    /// and whether it was written down.
+    fn order_made(
+        &self,
+        asked: &Value,
+        price: u64,
+        method: &str,
+        offer: &str,
+    ) -> Result<(Value, String, Result<(), String>), Stop> {
         let mut why = String::new();
         let mut made = None;
         for attempt in 0..TRIES {
@@ -752,11 +1281,7 @@ impl Shop<'_> {
         let order = made.ok_or_else(|| failed(format!("the exit gave no order: {why}")))?;
         let id = to_pay(&order, price, method)?;
         let kept = self.kept.keep_order(&id, method, offer, price, self.now);
-        let mut shown = self.order_shown(&order, method, true);
-        if let Err(why) = kept {
-            shown["not_kept"] = json!(why);
-        }
-        Ok(shown)
+        Ok((order, id, kept))
     }
 
     /// An order for a screen: and, while it waits, what to pay and how.
@@ -772,6 +1297,9 @@ impl Shop<'_> {
             "offer": text(order, "offer", proto::MAX_PACKAGE_ID),
             "bytes": order["bytes"].as_u64().unwrap_or(0),
             "days": order["days"].as_u64().unwrap_or(0),
+            // A package whose term is in seconds: its days are those it
+            // reaches into, and this is its term.
+            "seconds": order["seconds"].as_u64(),
             "sat": sat,
             "expires": order["expires"].as_u64(),
             "late": order["expires"].as_u64().is_some_and(|ends| ends <= self.now),
@@ -847,6 +1375,15 @@ impl Shop<'_> {
         let package = text(&order["package"], "id", 20);
         if state == "paid" {
             forget_meter(self.npub);
+            let paid = order["paid_sat"].as_u64().unwrap_or(0);
+            let _ = self.kept.keep_bought(&package, id, paid);
+            // Its tokens, where it asked for them: signed once it is paid.
+            if let Some(tokens) = self.tokens_came(("order", id), id, &package, &order, waited) {
+                shown["tokens"] = tokens;
+            }
+        }
+        if state == "expired" {
+            self.order_ended(id);
         }
         let paid_alone = order["state"] == "paid"
             && order["added"].as_bool() != Some(true)
@@ -976,31 +1513,34 @@ fn token_of(token: &str) -> Result<String, Stop> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use std::cell::RefCell;
     use std::collections::VecDeque;
 
-    const NPUB: &str = "npub1exit";
-    const NOW: u64 = 1_800_000_000;
+    pub(crate) const NPUB: &str = "npub1exit";
+    pub(crate) const NOW: u64 = 1_800_000_000;
     const KEY: &str = "abababababababababababababababababababababababababababababababab";
-    const PACKAGE: &str = "p0123456789abcdef";
+    pub(crate) const PACKAGE: &str = "p0123456789abcdef";
     const ORDER: &str = "o0123456789abcdef";
+    /// The packages of [`terms`], as the screen shows them.
+    const SMALL: Shown = Shown::Offer { sat: 64, bytes: 10_000_000, term: proto::Term::Days(1) };
+    const GB: Shown = Shown::Offer { sat: 1500, bytes: 1_000_000_000, term: proto::Term::Days(30) };
 
     /// A stand-in exit: answers from a script, and says what it was asked.
-    struct Exit {
-        answers: RefCell<VecDeque<Result<Answer, Failed>>>,
-        asked: RefCell<Vec<(String, String, Option<Value>)>>,
+    pub(crate) struct Exit {
+        pub(crate) answers: RefCell<VecDeque<Result<Answer, Failed>>>,
+        pub(crate) asked: RefCell<Vec<(String, String, Option<Value>)>>,
     }
 
     impl Exit {
-        fn new(answers: Vec<Result<Answer, Failed>>) -> Exit {
+        pub(crate) fn new(answers: Vec<Result<Answer, Failed>>) -> Exit {
             Exit {
                 answers: RefCell::new(answers.into()),
                 asked: RefCell::default(),
             }
         }
-        fn ask(&self, method: &str, path: &str, body: Option<&Value>) -> Result<Answer, Failed> {
+        pub(crate) fn ask(&self, method: &str, path: &str, body: Option<&Value>) -> Result<Answer, Failed> {
             self.asked
                 .borrow_mut()
                 .push((method.into(), path.into(), body.cloned()));
@@ -1009,7 +1549,7 @@ mod tests {
                 .pop_front()
                 .expect("asked more than the script answers")
         }
-        fn paths(&self) -> Vec<String> {
+        pub(crate) fn paths(&self) -> Vec<String> {
             self.asked
                 .borrow()
                 .iter()
@@ -1018,11 +1558,16 @@ mod tests {
         }
     }
 
-    fn ok(status: u16, body: Value) -> Result<Answer, Failed> {
+    /// Relays that give nothing, and none answered.
+    fn no_relays(_: u64) -> (Vec<Value>, usize, usize) {
+        (Vec::new(), 0, 0)
+    }
+
+    pub(crate) fn ok(status: u16, body: Value) -> Result<Answer, Failed> {
         Ok(Answer { status, body })
     }
 
-    fn terms() -> Value {
+    pub(crate) fn terms() -> Value {
         json!({
             "version": 1,
             "exit": { "npub": NPUB, "name": "An \u{202e}exit", "about": "", "country": "DE" },
@@ -1037,7 +1582,7 @@ mod tests {
         })
     }
 
-    fn dir(name: &str) -> PathBuf {
+    pub(crate) fn dir(name: &str) -> PathBuf {
         let dir = std::env::temp_dir().join(format!("fips2go-shop-{}-{name}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         dir
@@ -1056,6 +1601,8 @@ mod tests {
             kept: Kept::at(&dir(name), NPUB),
             now: NOW,
             pace: Duration::ZERO,
+            exit: None,
+            certificates: &no_relays,
         };
         let out = run(&shop, &exit);
         assert!(
@@ -1138,6 +1685,74 @@ mod tests {
         assert_eq!(refused.said, "The exit is down. (exit-down)");
     }
 
+    /// An exit selling packages of hours (`packages_seconds`, which an
+    /// exit from before does not say): shown with their term in seconds,
+    /// after those in days, and bought as shown only; the first of an id
+    /// in either list is the one.
+    #[test]
+    fn packages_of_hours_are_shown_and_bought_as_shown() {
+        let mut hours = terms();
+        hours["packages_seconds"] = json!([
+            { "id": "3h", "bytes": 1_000_000_000, "sat": 150, "seconds": 10_800 },
+            { "id": "small", "bytes": 1, "sat": 1, "seconds": 600 },
+            { "id": "odd", "bytes": 1, "sat": 1, "days": 1 },
+        ]);
+        let shown = with("hours", vec![ok(200, hours.clone())], |shop, _| shop.terms(&|| None).unwrap());
+        assert_eq!(
+            shown["packages"],
+            json!([
+                { "id": "small", "bytes": 10_000_000, "sat": 64, "days": 1 },
+                { "id": "1gb", "bytes": 1_000_000_000, "sat": 1500, "days": 30 },
+                { "id": "3h", "bytes": 1_000_000_000, "sat": 150, "seconds": 10_800 },
+            ]),
+            "a repeated id, and one with no term in seconds, are not shown"
+        );
+        let three = Shown::Offer { sat: 150, bytes: 1_000_000_000, term: proto::Term::Seconds(10_800) };
+        let mut order = invoice_order(150, "lnbc1500n1pzzzzz");
+        order["offer"] = json!("3h");
+        order["days"] = json!(1);
+        order["seconds"] = json!(10_800);
+        let bought = with("hours-bought", vec![ok(200, hours.clone()), ok(201, order)], |shop, exit| {
+            let shown = shop.buy("3h", "bolt11", None, false, three).unwrap();
+            assert_eq!(exit.asked.borrow()[1].2, Some(json!({ "package": "3h", "method": "bolt11" })));
+            shown
+        });
+        assert_eq!((bought["offer"].as_str(), bought["seconds"].as_u64()), (Some("3h"), Some(10_800)));
+        // Shown as a day, or as other hours: not bought.
+        for term in [proto::Term::Days(1), proto::Term::Seconds(3600)] {
+            let shown = Shown::Offer { sat: 150, bytes: 1_000_000_000, term };
+            let refused = with("hours-other", vec![ok(200, hours.clone())], |shop, exit| {
+                let refused = shop.buy("3h", "bolt11", None, false, shown).unwrap_err();
+                assert_eq!(exit.paths(), ["GET /v1/terms"], "nothing ordered");
+                refused
+            });
+            assert!(refused.said.contains("1000000000 bytes for 3 h now, not as shown"), "{}", refused.said);
+        }
+        // A package in days is not one in seconds of as long.
+        let as_seconds = Shown::Offer { sat: 64, bytes: 10_000_000, term: proto::Term::Seconds(86_400) };
+        let refused = with("hours-days", vec![ok(200, hours)], |shop, _| {
+            shop.buy("small", "bolt11", None, false, as_seconds).unwrap_err()
+        });
+        assert!(refused.said.contains("for 1 day now, not as shown"), "{}", refused.said);
+    }
+
+    /// A paused exit (fips-exit, *Pauses*): it says so, names no way of
+    /// paying, and a package it holds is paused, not over.
+    #[test]
+    fn a_paused_exit_is_shown_so() {
+        let mut paused = terms();
+        paused["paused"] = json!(true);
+        paused["methods"] = json!([]);
+        paused["you"]["package"] = json!({
+            "id": PACKAGE, "standing": "paused", "bytes_left": 7, "until": NOW + 3600, "members": 1,
+        });
+        let shown = with("paused", vec![ok(200, paused)], |shop, _| shop.terms(&|| None).unwrap());
+        assert_eq!((shown["paused"].as_bool(), shown["methods"].clone()), (Some(true), json!([])));
+        assert_eq!(shown["you"]["package"]["standing"], "paused");
+        let going = with("going", vec![ok(200, terms())], |shop, _| shop.terms(&|| None).unwrap());
+        assert_eq!(going["paused"], false);
+    }
+
     #[test]
     fn an_invoice_is_shown_only_for_the_price_the_terms_name() {
         let shown = with(
@@ -1147,7 +1762,7 @@ mod tests {
                 ok(201, invoice_order(1500, "lnbc15u1pzzzzz")),
             ],
             |shop, exit| {
-                let shown = shop.buy("1gb", "bolt11", None, false).unwrap();
+                let shown = shop.buy("1gb", "bolt11", None, false, GB).unwrap();
                 assert_eq!(exit.paths(), ["GET /v1/terms", "POST /v1/orders"]);
                 assert_eq!(
                     exit.asked.borrow()[1].2,
@@ -1185,7 +1800,7 @@ mod tests {
                 "invoice-odd",
                 vec![ok(200, terms()), ok(201, order)],
                 |shop, _| {
-                    let refused = shop.buy("1gb", "bolt11", None, false).unwrap_err();
+                    let refused = shop.buy("1gb", "bolt11", None, false, GB).unwrap_err();
                     assert!(shop.kept.order(ORDER).is_none(), "{what}: not written down");
                     refused
                 },
@@ -1203,7 +1818,7 @@ mod tests {
         let shown = with(
             "onchain",
             vec![ok(200, terms()), ok(201, onchain)],
-            |shop, _| shop.buy("small", "onchain", None, false).unwrap(),
+            |shop, _| shop.buy("small", "onchain", None, false, SMALL).unwrap(),
         );
         assert_eq!(
             shown["link"],
@@ -1211,9 +1826,147 @@ mod tests {
         );
         // What the exit does not sell, or a way it does not take.
         let refused = with("none", vec![ok(200, terms())], |shop, _| {
-            shop.buy("2gb", "bolt11", None, false).unwrap_err()
+            shop.buy("2gb", "bolt11", None, false, GB).unwrap_err()
         });
         assert!(refused.said.contains("sells no such package"));
+    }
+
+    /// An exit that showed 64 sat and answers the purchase with terms, order
+    /// and invoice all for 50,000: the terms are refused before anything is
+    /// ordered or a token sent, whichever way it is paid. A purchase with
+    /// no price shown is not made at all.
+    #[test]
+    fn a_package_is_bought_at_the_price_shown_only() {
+        let mut dearer = terms();
+        dearer["packages"][0]["sat"] = json!(50_000);
+        for (method, token) in [
+            ("bolt11", None),
+            ("onchain", None),
+            ("cashu", Some("cashuBexample")),
+        ] {
+            let refused = with(
+                "dearer",
+                vec![ok(200, dearer.clone())],
+                |shop, exit| {
+                    let refused = shop.buy("small", method, token, false, SMALL).unwrap_err();
+                    assert_eq!(exit.paths(), ["GET /v1/terms"], "{method}: nothing ordered or sent");
+                    assert!(shop.kept.order(ORDER).is_none());
+                    refused
+                },
+            );
+            assert!(!refused.waiting);
+            assert!(
+                refused.said.contains("50000 sat") && refused.said.contains("not the 64 sat shown"),
+                "{method}: {}",
+                refused.said
+            );
+        }
+        let unshown = Shown::Offer { sat: 0, bytes: 10_000_000, term: proto::Term::Days(1) };
+        let refused = with("unshown", vec![], |shop, _| {
+            shop.buy("small", "bolt11", None, false, unshown).unwrap_err()
+        });
+        assert!(refused.said.contains("no price was shown"), "{}", refused.said);
+    }
+
+    /// The same price for less: shown as 1 GB for 30 days, sold as 1 MB for
+    /// a day. Refused as a dearer price is, before anything is ordered or
+    /// a token sent.
+    #[test]
+    fn a_package_is_bought_as_shown_only() {
+        for (bytes, days) in [(1_000_000u64, 30u32), (1_000_000_000, 1), (1_000_000, 1)] {
+            let mut less = terms();
+            less["packages"][1]["bytes"] = json!(bytes);
+            less["packages"][1]["days"] = json!(days);
+            for (method, token) in [
+                ("bolt11", None),
+                ("onchain", None),
+                ("cashu", Some("cashuBexample")),
+            ] {
+                let refused = with("less", vec![ok(200, less.clone())], |shop, exit| {
+                    let refused = shop.buy("1gb", method, token, false, GB).unwrap_err();
+                    assert_eq!(exit.paths(), ["GET /v1/terms"], "{method}: nothing ordered or sent");
+                    assert!(shop.kept.order(ORDER).is_none());
+                    refused
+                });
+                assert!(!refused.waiting);
+                assert!(
+                    refused.said.contains(&format!(
+                        "{bytes} bytes for {} now, not as shown",
+                        proto::Term::Days(days)
+                    )),
+                    "{method}: {}",
+                    refused.said
+                );
+            }
+        }
+    }
+
+    /// A wallet's token sent again is the purchase made when it was first
+    /// sent, which the exit may have taken already: it is sent whatever the
+    /// terms say now (here a dearer price), and the exit's answer decides.
+    /// Only a token is sent again.
+    #[test]
+    fn a_token_sent_again_is_the_same_purchase() {
+        let mut dearer = terms();
+        dearer["packages"][1]["sat"] = json!(1800);
+        let bought = json!({
+            "order": ORDER, "paid_sat": 1500, "fee_sat": 0, "added": false, "again": true,
+            "package": { "id": PACKAGE }, "key": KEY,
+        });
+        let done = with("token-again", vec![ok(200, dearer), ok(200, bought)], |shop, exit| {
+            let done = shop
+                .buy("1gb", "cashu", Some("cashuBexample"), false, Shown::Again)
+                .unwrap();
+            assert_eq!(exit.paths(), ["GET /v1/terms", "POST /v1/orders"]);
+            done
+        });
+        assert_eq!(done["paid_sat"].as_u64(), Some(1500));
+        for (method, token) in [("bolt11", None), ("onchain", None), ("cashu", None)] {
+            let refused = with("again-no-token", vec![], |shop, exit| {
+                let refused = shop.buy("1gb", method, token, false, Shown::Again).unwrap_err();
+                assert!(exit.paths().is_empty(), "{method}: nothing asked");
+                refused
+            });
+            assert!(refused.said.contains("only a token is sent again"), "{method}: {}", refused.said);
+        }
+    }
+
+    /// A wallet with no internet pays with a token worth more, and outputs
+    /// for the rest: they go with the order, and the mint's signatures on
+    /// them come back in the answer, for the wallet. Only with a token.
+    #[test]
+    fn change_goes_with_a_token_and_comes_back() {
+        let outputs = json!({ "outputs": [{ "amount": 4, "id": "00ab", "B_": "02aa" }] });
+        let given = json!({ "outputs": outputs["outputs"], "signatures": [{ "amount": 4, "id": "00ab", "C_": "02bb" }] });
+        let bought = json!({
+            "order": ORDER, "paid_sat": 1500, "fee_sat": 0, "added": false, "again": false,
+            "package": { "id": PACKAGE }, "key": KEY, "change": given,
+        });
+        let done = with("change", vec![ok(200, terms()), ok(200, bought)], |shop, exit| {
+            let done = shop
+                .buy_giving("1gb", "cashu", Some("cashuBexample"), false, GB, Some(&outputs))
+                .unwrap();
+            let order = exit.asked.borrow()[1].2.clone().unwrap();
+            assert_eq!(order["change"], outputs);
+            done
+        });
+        assert_eq!(done["change"], given);
+        // With no change in the answer, none is passed on.
+        let bought = json!({
+            "order": ORDER, "paid_sat": 1500, "fee_sat": 0, "added": false, "again": false,
+            "package": { "id": PACKAGE }, "key": KEY,
+        });
+        let done = with("no-change", vec![ok(200, terms()), ok(200, bought)], |shop, _| {
+            shop.buy("1gb", "cashu", Some("cashuBexample"), false, GB).unwrap()
+        });
+        assert!(done["change"].is_null(), "{done}");
+        // Nor are outputs sent with an invoice.
+        let invoice = json!({ "order": ORDER, "bolt11": "lnbc1", "sat": 1500 });
+        with("change-invoice", vec![ok(200, terms()), ok(200, invoice)], |shop, exit| {
+            let _ = shop.buy_giving("1gb", "bolt11", None, false, GB, Some(&outputs));
+            let order = exit.asked.borrow()[1].2.clone().unwrap();
+            assert!(order.get("change").is_none(), "{order}");
+        });
     }
 
     #[test]
@@ -1230,7 +1983,7 @@ mod tests {
         ];
         let done = with("token", answers, |shop, exit| {
             let done = shop
-                .buy("1gb", "cashu", Some("  cashuBexample  "), false)
+                .buy("1gb", "cashu", Some("  cashuBexample  "), false, GB)
                 .unwrap();
             let sent: Vec<Value> = exit.asked.borrow()[1..]
                 .iter()
@@ -1257,7 +2010,7 @@ mod tests {
             "token-lost",
             std::iter::once(ok(200, terms())).chain(lost).collect(),
             |shop, _| {
-                shop.buy("1gb", "cashu", Some("cashuBexample"), false)
+                shop.buy("1gb", "cashu", Some("cashuBexample"), false, GB)
                     .unwrap_err()
             },
         );
@@ -1274,7 +2027,7 @@ mod tests {
             ),
         ];
         let stop = with("token-spent", answers, |shop, _| {
-            shop.buy("1gb", "cashu", Some("cashuBexample"), false)
+            shop.buy("1gb", "cashu", Some("cashuBexample"), false, GB)
                 .unwrap_err()
         });
         assert_eq!(
@@ -1284,13 +2037,13 @@ mod tests {
         // What is no token is not sent anywhere.
         for odd in ["lnbc15u1", "cashuB two words", ""] {
             let stop = with("token-odd", vec![], |shop, _| {
-                shop.buy("1gb", "cashu", Some(odd), false).unwrap_err()
+                shop.buy("1gb", "cashu", Some(odd), false, GB).unwrap_err()
             });
             assert!(stop.said.contains("no Cashu token"), "{odd}: {}", stop.said);
         }
         let long = format!("cashuB{}", "a".repeat(MAX_TOKEN));
         let stop = with("token-long", vec![], |shop, _| {
-            shop.buy("1gb", "cashu", Some(&long), false).unwrap_err()
+            shop.buy("1gb", "cashu", Some(&long), false, GB).unwrap_err()
         });
         assert!(stop.said.contains("longer"), "{}", stop.said);
     }
@@ -1354,7 +2107,7 @@ mod tests {
                 ok(201, invoice_order(1500, "lnbc15u1pzzzzz")),
             ],
             |shop, _| {
-                shop.buy("1gb", "bolt11", None, false).unwrap();
+                shop.buy("1gb", "bolt11", None, false, GB).unwrap();
             },
         );
         // The same directory: the order is kept, at 1500 sat.
@@ -1391,6 +2144,8 @@ mod tests {
             kept: Kept::at(&kept_dir, NPUB),
             now: NOW,
             pace: Duration::ZERO,
+            exit: None,
+            certificates: &no_relays,
         };
         let stop = shop.order(ORDER, true).unwrap_err();
         assert!(stop.said.contains("asks for 1600 sat"), "{}", stop.said);
@@ -1511,7 +2266,7 @@ mod tests {
         let shown = with(
             "legacy",
             vec![ok(200, terms()), ok(201, onchain)],
-            |shop, _| shop.buy("1gb", "onchain", None, false).unwrap(),
+            |shop, _| shop.buy("1gb", "onchain", None, false, GB).unwrap(),
         );
         assert_eq!(
             shown["link"],
@@ -1525,7 +2280,7 @@ mod tests {
                 ok(200, terms()),
                 ok(201, invoice_order(1500, "lnbc15u1pzzzzz")),
             ],
-            |shop, _| shop.buy("1gb", "bolt11", None, false).unwrap(),
+            |shop, _| shop.buy("1gb", "bolt11", None, false, GB).unwrap(),
         );
         assert_eq!(shown["qr"], qr("LIGHTNING:LNBC15U1PZZZZZ").unwrap());
     }
@@ -1571,6 +2326,8 @@ mod tests {
                         kept: Kept::at(&dir, NPUB),
                         now: NOW,
                         pace: Duration::ZERO,
+                        exit: None,
+                        certificates: &no_relays,
                     };
                     shop.order(ORDER, true).unwrap();
                 });
@@ -1657,6 +2414,8 @@ mod tests {
             kept: Kept::at(&dir("topped"), "npub1topped"),
             now: NOW,
             pace: Duration::ZERO,
+            exit: None,
+            certificates: &no_relays,
         };
         shop.bought(&bought);
         assert!(
@@ -1666,5 +2425,348 @@ mod tests {
                 .iter()
                 .any(|(n, _)| n == "npub1topped")
         );
+    }
+
+
+    // ---- tokens at purchase ----------------------------------------------------
+
+    use crate::tokens::tests::{certificate, certificate_event, key_of, pairs, signatures_for};
+
+    /// The terms of an exit that signs tokens with the keys of
+    /// `crate::tokens::tests::certificate` this period.
+    pub(crate) fn terms_with_tokens() -> Value {
+        let mut terms = terms();
+        let period = proto::tokens::period_of(NOW);
+        terms["tokens"] = json!({ "period": period, "keys": certificate(period).key_set() });
+        terms
+    }
+
+    /// The relays of an exit that signs tokens: its certificate of this
+    /// period.
+    pub(crate) fn relays_with_tokens() -> Vec<Value> {
+        vec![certificate_event(7, proto::tokens::period_of(NOW))]
+    }
+
+    /// As [`with`], keeping what is kept in `dir`, at the exit whose key is
+    /// `key_of(7)`, whose relays give `relays`, `answered` of them having
+    /// answered.
+    pub(crate) fn shop_at<T>(
+        dir: &Path,
+        ask: &Ask,
+        relays: Vec<Value>,
+        answered: usize,
+        run: impl FnOnce(&Shop) -> T,
+    ) -> T {
+        let certificates = move |_: u64| (relays.clone(), answered, 1);
+        let shop = Shop {
+            ask,
+            npub: NPUB,
+            kept: Kept::at(dir, NPUB),
+            now: NOW,
+            pace: Duration::ZERO,
+            exit: Some(key_of(7)),
+            certificates: &certificates,
+        };
+        run(&shop)
+    }
+
+    /// What the exit signs for an order's `tokens`, for a price of `sat`:
+    /// each blinded message with the key of its denomination.
+    pub(crate) fn signed_for(tokens: &Value, sat: u64) -> Value {
+        let blinded = tokens["blinded"].as_array().unwrap();
+        let denominations = proto::tokens::split(sat);
+        assert_eq!(blinded.len(), denominations.len());
+        blinded
+            .iter()
+            .zip(denominations)
+            .map(|(blinded, sat)| {
+                let at = proto::tokens::DENOMINATIONS.iter().position(|d| *d == sat).unwrap();
+                let blinded = proto::tokens::from_base64(blinded.as_str().unwrap()).unwrap();
+                json!(proto::tokens::base64(&proto::tokens::sign(&pairs()[at].sk, &blinded).unwrap()))
+            })
+            .collect()
+    }
+
+    fn paid_order(tokens: Value) -> Value {
+        json!({
+            "order": ORDER, "state": "paid", "method": "bolt11", "offer": "1gb", "bytes": 1_000_000_000,
+            "days": 30, "sat": 1500, "paid_sat": 1500, "added": true, "package": { "id": PACKAGE },
+            "tokens": tokens,
+        })
+    }
+
+    #[test]
+    fn a_purchase_by_invoice_asks_for_tokens_and_has_them_once_it_is_paid() {
+        let at = dir("tokens-invoice");
+        let exit = Exit::new(vec![ok(200, terms_with_tokens()), ok(201, invoice_order(1500, "lnbc15u1pzzzzz"))]);
+        let ask = |m: &str, p: &str, b: Option<&Value>| exit.ask(m, p, b);
+        let shown = shop_at(&at, &ask, relays_with_tokens(), 1, |shop| shop.buy("1gb", "bolt11", None, false, GB));
+        let shown = shown.unwrap();
+        let sent = exit.asked.borrow()[1].2.clone().unwrap();
+        // 1000 and five of 100: the fewest tokens, of the key set named.
+        let period = proto::tokens::period_of(NOW);
+        assert_eq!(sent["tokens"]["keys"], certificate(period).key_set());
+        assert_eq!(sent["tokens"]["blinded"].as_array().unwrap().len(), 6);
+        assert_eq!(shown["tokens"], json!({ "state": "asked" }));
+        // Kept before it was sent, and named by its order once it was made.
+        let kept = Kept::at(&at, NPUB).reports();
+        assert_eq!(kept.len(), 1);
+        assert_eq!(kept[0]["order"], ORDER);
+        assert!(crate::tokens::waits(&kept[0]));
+        assert_eq!(crate::tokens::asked_again(&kept[0]), Some(sent["tokens"].clone()));
+        // Paid, and not signed yet: asked again, as the app waited.
+        let signatures = signatures_for(&kept[0]);
+        let exit = Exit::new(vec![
+            ok(200, terms_with_tokens()),
+            ok(200, paid_order(Value::Null)),
+            ok(200, paid_order(signatures)),
+        ]);
+        let ask = |m: &str, p: &str, b: Option<&Value>| exit.ask(m, p, b);
+        let shown = shop_at(&at, &ask, vec![], 0, |shop| shop.order(ORDER, true)).unwrap();
+        assert_eq!(
+            exit.paths(),
+            ["GET /v1/terms".to_string(), format!("GET /v1/orders/{ORDER}"), format!("GET /v1/orders/{ORDER}")]
+        );
+        assert_eq!(shown["tokens"], json!({ "state": "given", "count": 6, "sat": 1500 }));
+        let kept = Kept::at(&at, NPUB).reports();
+        assert_eq!((&kept[0]["package"], kept[0]["tokens"].as_array().unwrap().len()), (&json!(PACKAGE), 6));
+        assert_eq!(crate::tokens::counted(&kept, NOW), (1, 0));
+        // Looked at again later: the same, and nothing more asked of the exit.
+        let exit = Exit::new(vec![ok(200, terms_with_tokens()), ok(200, paid_order(Value::Null))]);
+        let ask = |m: &str, p: &str, b: Option<&Value>| exit.ask(m, p, b);
+        let shown = shop_at(&at, &ask, vec![], 0, |shop| shop.order(ORDER, false)).unwrap();
+        assert_eq!(shown["tokens"]["state"], "given");
+        assert!(exit.answers.borrow().is_empty());
+    }
+
+    #[test]
+    fn tokens_not_signed_in_time_are_asked_for_when_the_terms_are_read_again() {
+        let at = dir("tokens-later");
+        let exit = Exit::new(vec![ok(200, terms_with_tokens()), ok(201, invoice_order(1500, "lnbc15u1pzzzzz"))]);
+        let ask = |m: &str, p: &str, b: Option<&Value>| exit.ask(m, p, b);
+        shop_at(&at, &ask, relays_with_tokens(), 1, |shop| shop.buy("1gb", "bolt11", None, false, GB)).unwrap();
+        let signatures = signatures_for(&Kept::at(&at, NPUB).reports()[0]);
+        // Paid, and not signed in the looks the screen waits for.
+        let exit = Exit::new(vec![
+            ok(200, terms_with_tokens()),
+            ok(200, paid_order(Value::Null)),
+            ok(200, paid_order(Value::Null)),
+            ok(200, paid_order(Value::Null)),
+            ok(200, paid_order(Value::Null)),
+        ]);
+        let ask = |m: &str, p: &str, b: Option<&Value>| exit.ask(m, p, b);
+        let shown = shop_at(&at, &ask, vec![], 0, |shop| shop.order(ORDER, true)).unwrap();
+        assert_eq!(shown["tokens"], json!({ "state": "waiting" }));
+        // The terms read again, as the screen does next: the order is asked
+        // about, and its tokens are had.
+        let exit = Exit::new(vec![ok(200, terms_with_tokens()), ok(200, paid_order(signatures))]);
+        let ask = |m: &str, p: &str, b: Option<&Value>| exit.ask(m, p, b);
+        shop_at(&at, &ask, vec![], 0, |shop| shop.terms(&|| None)).unwrap();
+        assert_eq!(exit.paths(), ["GET /v1/terms".to_string(), format!("GET /v1/orders/{ORDER}")]);
+        let kept = Kept::at(&at, NPUB).reports();
+        assert_eq!(kept[0]["tokens"].as_array().map(Vec::len), Some(6));
+        assert_eq!(crate::tokens::counted(&kept, NOW), (1, 0));
+        // Had: not asked about again.
+        let exit = Exit::new(vec![ok(200, terms_with_tokens())]);
+        let ask = |m: &str, p: &str, b: Option<&Value>| exit.ask(m, p, b);
+        shop_at(&at, &ask, vec![], 0, |shop| shop.terms(&|| None)).unwrap();
+        assert_eq!(exit.paths(), ["GET /v1/terms"]);
+        // An order that ended unpaid once the screen was closed: what was
+        // kept for it goes when the terms are read; one not paid yet stays.
+        let at = dir("tokens-later-expired");
+        let exit = Exit::new(vec![ok(200, terms_with_tokens()), ok(201, invoice_order(1500, "lnbc15u1pzzzzz"))]);
+        let ask = |m: &str, p: &str, b: Option<&Value>| exit.ask(m, p, b);
+        shop_at(&at, &ask, relays_with_tokens(), 1, |shop| shop.buy("1gb", "bolt11", None, false, GB)).unwrap();
+        let mut expired = invoice_order(1500, "lnbc15u1pzzzzz");
+        expired["state"] = json!("expired");
+        for (answer, left) in [(invoice_order(1500, "lnbc15u1pzzzzz"), 1), (expired, 0)] {
+            let exit = Exit::new(vec![ok(200, terms_with_tokens()), ok(200, answer)]);
+            let ask = |m: &str, p: &str, b: Option<&Value>| exit.ask(m, p, b);
+            shop_at(&at, &ask, vec![], 0, |shop| shop.terms(&|| None)).unwrap();
+            assert_eq!(Kept::at(&at, NPUB).reports().len(), left);
+        }
+        // Bought without tokens, and paid once the screen was closed: it
+        // counts as a purchase without tokens once the terms are read.
+        let at = dir("tokens-later-without");
+        let exit = Exit::new(vec![ok(200, terms()), ok(201, invoice_order(1500, "lnbc15u1pzzzzz"))]);
+        let ask = |m: &str, p: &str, b: Option<&Value>| exit.ask(m, p, b);
+        shop_at(&at, &ask, vec![], 1, |shop| shop.buy("1gb", "bolt11", None, false, GB)).unwrap();
+        assert_eq!(crate::tokens::counted(&Kept::at(&at, NPUB).reports(), NOW), (0, 0));
+        let mut paid = paid_order(Value::Null);
+        paid.as_object_mut().unwrap().remove("tokens");
+        let exit = Exit::new(vec![ok(200, terms()), ok(200, paid)]);
+        let ask = |m: &str, p: &str, b: Option<&Value>| exit.ask(m, p, b);
+        shop_at(&at, &ask, vec![], 0, |shop| shop.terms(&|| None)).unwrap();
+        let kept = Kept::at(&at, NPUB).reports();
+        assert_eq!((&kept[0]["package"], crate::tokens::counted(&kept, NOW)), (&json!(PACKAGE), (0, 1)));
+        // Had: not asked about again.
+        let exit = Exit::new(vec![ok(200, terms())]);
+        let ask = |m: &str, p: &str, b: Option<&Value>| exit.ask(m, p, b);
+        shop_at(&at, &ask, vec![], 0, |shop| shop.terms(&|| None)).unwrap();
+        // One the exit no longer knows: dropped.
+        let at = dir("tokens-later-unknown");
+        let exit = Exit::new(vec![ok(200, terms_with_tokens()), ok(201, invoice_order(1500, "lnbc15u1pzzzzz"))]);
+        let ask = |m: &str, p: &str, b: Option<&Value>| exit.ask(m, p, b);
+        shop_at(&at, &ask, relays_with_tokens(), 1, |shop| shop.buy("1gb", "bolt11", None, false, GB)).unwrap();
+        let exit = Exit::new(vec![ok(200, terms_with_tokens()), ok(404, json!({ "error": "no such order" }))]);
+        let ask = |m: &str, p: &str, b: Option<&Value>| exit.ask(m, p, b);
+        shop_at(&at, &ask, vec![], 0, |shop| shop.terms(&|| None)).unwrap();
+        assert!(Kept::at(&at, NPUB).reports().is_empty());
+    }
+
+    #[test]
+    fn a_purchase_by_token_has_its_tokens_with_the_answer() {
+        let at = dir("tokens-token");
+        let ask = |m: &str, p: &str, b: Option<&Value>| match (m, p) {
+            ("GET", "/v1/terms") => ok(200, terms_with_tokens()),
+            ("POST", "/v1/orders") => ok(
+                200,
+                json!({
+                    "order": ORDER, "paid_sat": 1500, "fee_sat": 0, "added": false, "again": false,
+                    "package": { "id": PACKAGE }, "key": KEY,
+                    "tokens": signed_for(&b.unwrap()["tokens"], 1500),
+                }),
+            ),
+            _ => panic!("asked {m} {p}"),
+        };
+        let shown = shop_at(&at, &ask, relays_with_tokens(), 1, |shop| {
+            shop.buy("1gb", "cashu", Some("cashuBexample"), false, GB)
+        });
+        let shown = shown.unwrap();
+        assert_eq!(shown["tokens"], json!({ "state": "given", "count": 6, "sat": 1500 }));
+        let kept = Kept::at(&at, NPUB).reports();
+        assert_eq!(kept.len(), 1);
+        assert_eq!(kept[0]["token"], crate::tokens::token_id("cashuBexample"));
+        assert_eq!((&kept[0]["order"], &kept[0]["package"]), (&json!(ORDER), &json!(PACKAGE)));
+        // The same token again sends nothing new: it was answered.
+        let sent = std::cell::RefCell::new(None);
+        let ask = |m: &str, p: &str, b: Option<&Value>| match (m, p) {
+            ("GET", "/v1/terms") => ok(200, terms_with_tokens()),
+            ("POST", "/v1/orders") => {
+                *sent.borrow_mut() = b.cloned();
+                ok(200, json!({ "order": ORDER, "paid_sat": 1500, "again": true, "package": { "id": PACKAGE } }))
+            }
+            _ => panic!("asked {m} {p}"),
+        };
+        let shown = shop_at(&at, &ask, vec![], 0, |shop| shop.buy("1gb", "cashu", Some("cashuBexample"), false, Shown::Again));
+        assert_eq!(shown.unwrap()["tokens"]["state"], "given");
+        assert!(sent.borrow().as_ref().unwrap().get("tokens").is_none());
+        assert_eq!(Kept::at(&at, NPUB).reports().len(), 1);
+    }
+
+    #[test]
+    fn what_is_kept_for_tokens_goes_where_the_token_is_untouched() {
+        // The tokens refused: the token is untouched, and the same again
+        // asks for new ones.
+        let at = dir("tokens-refused");
+        let exit = Exit::new(vec![
+            ok(200, terms_with_tokens()),
+            ok(409, json!({ "error": "not the token keys of this period", "code": "token-keys" })),
+        ]);
+        let ask = |m: &str, p: &str, b: Option<&Value>| exit.ask(m, p, b);
+        let stop = shop_at(&at, &ask, relays_with_tokens(), 1, |shop| {
+            shop.buy("1gb", "cashu", Some("cashuBexample"), false, GB)
+        })
+        .unwrap_err();
+        assert!(stop.said.contains("untouched") && !stop.waiting, "{}", stop.said);
+        assert!(Kept::at(&at, NPUB).reports().is_empty());
+        // Nothing sent at all.
+        let at = dir("tokens-not-sent");
+        let exit = Exit::new(vec![ok(200, terms_with_tokens()), Err(Failed::NotSent("no route".into()))]);
+        let ask = |m: &str, p: &str, b: Option<&Value>| exit.ask(m, p, b);
+        shop_at(&at, &ask, relays_with_tokens(), 1, |shop| {
+            shop.buy("1gb", "cashu", Some("cashuBexample"), false, GB)
+        })
+        .unwrap_err();
+        assert!(Kept::at(&at, NPUB).reports().is_empty());
+        // Not known what became of it: kept, for the same token again.
+        let at = dir("tokens-not-known");
+        let lost = || Err(Failed::NotKnown("timed out".into()));
+        let exit = Exit::new(vec![ok(200, terms_with_tokens()), lost(), lost(), lost(), lost()]);
+        let ask = |m: &str, p: &str, b: Option<&Value>| exit.ask(m, p, b);
+        let stop = shop_at(&at, &ask, relays_with_tokens(), 1, |shop| {
+            shop.buy("1gb", "cashu", Some("cashuBexample"), false, GB)
+        })
+        .unwrap_err();
+        assert!(stop.waiting);
+        assert!(crate::tokens::waits(&Kept::at(&at, NPUB).reports()[0]));
+        // Sent again, as the wallet does, once the period's keys changed:
+        // its tokens refused, the token untouched, and what was kept goes.
+        let exit = Exit::new(vec![
+            ok(200, terms_with_tokens()),
+            ok(409, json!({ "error": "not the token keys of this period", "code": "token-keys" })),
+        ]);
+        let ask = |m: &str, p: &str, b: Option<&Value>| exit.ask(m, p, b);
+        let stop = shop_at(&at, &ask, relays_with_tokens(), 1, |shop| {
+            shop.buy("1gb", "cashu", Some("cashuBexample"), false, Shown::Again)
+        })
+        .unwrap_err();
+        assert!(stop.said.contains("the same again asks for new tokens"), "{}", stop.said);
+        assert!(Kept::at(&at, NPUB).reports().is_empty());
+        // And sent again: it asks for new ones, at the package's price in
+        // the terms, as it said.
+        let ask = |m: &str, p: &str, b: Option<&Value>| match (m, p) {
+            ("GET", "/v1/terms") => ok(200, terms_with_tokens()),
+            ("POST", "/v1/orders") => ok(
+                200,
+                json!({
+                    "order": ORDER, "paid_sat": 1500, "fee_sat": 0, "added": false, "again": false,
+                    "package": { "id": PACKAGE }, "key": KEY,
+                    "tokens": signed_for(&b.unwrap()["tokens"], 1500),
+                }),
+            ),
+            _ => panic!("asked {m} {p}"),
+        };
+        let shown = shop_at(&at, &ask, relays_with_tokens(), 1, |shop| {
+            shop.buy("1gb", "cashu", Some("cashuBexample"), false, Shown::Again)
+        })
+        .unwrap();
+        assert_eq!(shown["tokens"], json!({ "state": "given", "count": 6, "sat": 1500 }));
+        // An order that ended unpaid: what was kept for it goes.
+        let at = dir("tokens-expired");
+        let exit = Exit::new(vec![ok(200, terms_with_tokens()), ok(201, invoice_order(1500, "lnbc15u1pzzzzz"))]);
+        let ask = |m: &str, p: &str, b: Option<&Value>| exit.ask(m, p, b);
+        shop_at(&at, &ask, relays_with_tokens(), 1, |shop| shop.buy("1gb", "bolt11", None, false, GB)).unwrap();
+        assert_eq!(Kept::at(&at, NPUB).reports().len(), 1);
+        let mut expired = invoice_order(1500, "lnbc15u1pzzzzz");
+        expired["state"] = json!("expired");
+        let exit = Exit::new(vec![ok(200, terms_with_tokens()), ok(200, expired)]);
+        let ask = |m: &str, p: &str, b: Option<&Value>| exit.ask(m, p, b);
+        shop_at(&at, &ask, vec![], 0, |shop| shop.order(ORDER, false)).unwrap();
+        assert!(Kept::at(&at, NPUB).reports().is_empty());
+    }
+
+    #[test]
+    fn a_purchase_without_tokens_says_why_and_whose_doing_that_is() {
+        // The exit's certificate, changed after it was signed: no
+        // certificate of the exit's at all.
+        let mut forged = certificate_event(7, proto::tokens::period_of(NOW));
+        forged["tags"][0][1] = json!("changed");
+        let mut named_other = terms_with_tokens();
+        named_other["tokens"]["keys"] = json!("ab".repeat(32));
+        for (case, terms, relays, answered, why, by_exit) in [
+            ("names none", terms(), vec![], 1, "the exit gives no tokens", true),
+            ("other keys", named_other, relays_with_tokens(), 1, "the exit's token keys are not those on the relays", true),
+            ("no relay has it", terms_with_tokens(), vec![forged], 1, "no relay has the exit's certificate", true),
+            ("no relay answered", terms_with_tokens(), vec![], 0, "no relay has the exit's certificate", false),
+        ] {
+            let at = dir(&format!("tokens-without-{}", case.replace(' ', "-")));
+            let exit = Exit::new(vec![ok(200, terms), ok(201, invoice_order(1500, "lnbc15u1pzzzzz"))]);
+            let ask = |m: &str, p: &str, b: Option<&Value>| exit.ask(m, p, b);
+            let shown = shop_at(&at, &ask, relays, answered, |shop| shop.buy("1gb", "bolt11", None, false, GB));
+            let shown = shown.unwrap();
+            assert!(exit.asked.borrow()[1].2.as_ref().unwrap().get("tokens").is_none(), "{case}");
+            assert_eq!(shown["tokens"]["state"], "none", "{case}");
+            assert!(shown["tokens"]["why"].as_str().unwrap().starts_with(why), "{case}: {}", shown["tokens"]);
+            assert_eq!(shown["tokens"]["by_exit"], by_exit, "{case}");
+            let kept = Kept::at(&at, NPUB).reports();
+            assert_eq!((kept.len(), &kept[0]["order"]), (1, &json!(ORDER)), "{case}");
+        }
+        // An exit with no key read from its npub asks for none, and keeps
+        // nothing.
+        let shown = with("tokens-no-key", vec![ok(200, terms_with_tokens()), ok(201, invoice_order(1500, "lnbc15u1pzzzzz"))], |shop, _| {
+            shop.buy("1gb", "bolt11", None, false, GB).unwrap()
+        });
+        assert!(shown.get("tokens").is_none());
     }
 }

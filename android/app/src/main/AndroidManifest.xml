@@ -31,6 +31,9 @@
     <uses-permission android:name="android.permission.BLUETOOTH_ADMIN" android:maxSdkVersion="30" />
     <uses-feature android:name="android.hardware.bluetooth_le" android:required="false" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <!-- Selling (a build with it): the CPU awake and the Wi-Fi at its
+         fastest while a buyer is active (SellKeeper). -->
+    <uses-permission android:name="android.permission.WAKE_LOCK" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
@@ -46,14 +49,22 @@
             <action android:name="android.intent.action.MAIN" />
             <category android:name="android.intent.category.LAUNCHER" />
         </intent>
+        <!-- A NIP-55 signer (Amber), for a name to a report (Signer.kt). -->
+        <intent>
+            <action android:name="android.intent.action.VIEW" />
+            <category android:name="android.intent.category.BROWSABLE" />
+            <data android:scheme="nostrsigner" />
+        </intent>
     </queries>
 
     <application
         android:name=".FipsApplication"
-        android:label="fips2go"
+        android:label="@string/app_name"
         android:icon="@mipmap/ic_launcher"
         android:roundIcon="@mipmap/ic_launcher_round"
         android:allowBackup="false"
+        android:localeConfig="@xml/locales_config"
+        android:supportsRtl="true"
         android:theme="@style/Theme.Fips">
 
         <activity
@@ -68,37 +79,51 @@
         <activity
             android:name=".AppPickerActivity"
             android:exported="false"
-            android:label="Mesh apps" />
+            android:label="@string/title_mesh_apps" />
 
         <activity
             android:name=".ExitsActivity"
             android:exported="false"
-            android:label="Internet route"
+            android:label="@string/title_internet_route"
             android:windowSoftInputMode="adjustResize" />
 
         <activity
             android:name=".ShopActivity"
             android:exported="false"
-            android:label="Buy access"
+            android:label="@string/title_buy_access"
             android:windowSoftInputMode="adjustResize" />
 
         <activity
             android:name=".WalletActivity"
             android:exported="false"
-            android:label="Wallet"
+            android:label="@string/title_wallet"
+            android:windowSoftInputMode="adjustResize" />
+
+        <activity
+            android:name=".SellActivity"
+            android:exported="false"
+            android:label="@string/sell_title"
             android:windowSoftInputMode="adjustResize" />
 
         <activity
             android:name=".RelaysActivity"
             android:exported="false"
-            android:label="Nostr relays"
+            android:label="@string/title_nostr_relays"
             android:windowSoftInputMode="adjustResize" />
 
         <activity
             android:name=".HostsActivity"
             android:exported="false"
-            android:label="Mesh names"
+            android:label="@string/title_mesh_names"
             android:windowSoftInputMode="adjustResize" />
+
+        <!-- The installed APK, read-only, for the app it is shared with (ShareApp):
+             not exported, so only an app holding the share's grant reads it. -->
+        <provider
+            android:name=".ApkProvider"
+            android:authorities="org.fips.android.apk"
+            android:exported="false"
+            android:grantUriPermissions="true" />
 
         <!-- Exposes the downloaded update APK to the package installer. -->
         <provider
@@ -134,6 +159,24 @@
             <intent-filter>
                 <action android:name="android.net.VpnService" />
             </intent-filter>
+        </service>
+
+        <!-- Sends the reports that are due (ReportJob, shim/src/report.rs):
+             a job of the app's own, set for when the first is due. -->
+        <service
+            android:name=".ReportJob"
+            android:exported="false"
+            android:permission="android.permission.BIND_JOB_SERVICE" />
+
+        <!-- Before Android 13, AppCompat stores the language chosen in the
+             app itself (AppLanguage) and applies it as activities start. -->
+        <service
+            android:name="androidx.appcompat.app.AppLocalesMetadataHolderService"
+            android:enabled="false"
+            android:exported="false">
+            <meta-data
+                android:name="autoStoreLocales"
+                android:value="true" />
         </service>
     </application>
 </manifest>

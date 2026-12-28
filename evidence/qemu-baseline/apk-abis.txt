@@ -1,0 +1,2 @@
+lib/arm64-v8a/libfips_android.so
+lib/x86_64/libfips_android.so

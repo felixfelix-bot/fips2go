@@ -1,0 +1,1 @@
+    topResumedActivity=ActivityRecord{f880901 u0 org.fips.android/.MainActivity t8}

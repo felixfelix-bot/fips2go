@@ -10,9 +10,9 @@
         android:id="@+id/toolbar"
         android:layout_width="match_parent"
         android:layout_height="?attr/actionBarSize"
-        app:navigationContentDescription="Back"
+        app:navigationContentDescription="@string/exits_back"
         app:navigationIcon="?attr/homeAsUpIndicator"
-        app:title="Internet route" />
+        app:title="@string/exits_title" />
 
     <androidx.core.widget.NestedScrollView
         android:layout_width="match_parent"
@@ -27,25 +27,35 @@
             android:layout_height="wrap_content"
             android:orientation="vertical">
 
-            <TextView
-                style="@style/Widget.Fips.Summary"
-                android:layout_marginTop="0dp"
-                android:text="Where your mesh apps' internet traffic leaves. Through an exit node it is carried over the mesh to that node, which sends it on like a VPN would. Mesh addresses and .fips names always stay on the mesh." />
-
-            <TextView
+            <!-- What an exit means for this phone, in one line: a consequence
+                 to see before choosing one (CLAUDE.md, UI conventions). The
+                 whole of it behind the (i). The page's own introduction is
+                 behind the (i) in the top bar. -->
+            <LinearLayout
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:layout_marginTop="12dp"
                 android:background="@drawable/bg_field"
-                android:padding="12dp"
-                android:text="An exit's operator can see all internet traffic you send through it, and websites see the exit's address instead of yours. Only use exits you trust. If the exit cannot be reached, internet traffic is blocked — it never falls back to the phone. Only IPv4 goes through an exit. Public domain names over fips that this phone has already verified keep working; new ones are not looked up while an exit is selected."
-                android:textAppearance="?attr/textAppearanceBodySmall"
-                android:textColor="?attr/colorOnSurfaceVariant" />
+                android:orientation="vertical"
+                android:paddingVertical="4dp"
+                android:paddingStart="12dp"
+                android:paddingEnd="4dp">
+
+                <TextView
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:text="@string/exits_warning_short"
+                    android:textAppearance="?attr/textAppearanceBodySmall"
+                    android:textColor="?attr/colorOnSurfaceVariant" />
+
+                <TextView
+                    style="@style/Widget.Fips.Summary.Info"
+                    android:text="@string/exits_warning" />
+            </LinearLayout>
 
             <TextView
                 style="@style/SettingsHeader"
                 android:layout_marginTop="8dp"
-                android:text="Route internet traffic through" />
+                android:text="@string/exits_header_route" />
 
             <com.google.android.material.card.MaterialCardView
                 style="@style/Widget.Fips.Card">
@@ -66,88 +76,23 @@
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:layout_marginTop="8dp"
-                android:text="Buy access at the selected exit"
-                android:visibility="gone" />
-
-            <!-- The in-app wallet (WalletActivity): only in a build that has
-                 one. -->
-            <com.google.android.material.button.MaterialButton
-                android:id="@+id/exit_wallet"
-                style="@style/Widget.Material3.Button.TextButton"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:text="This app's wallet"
+                android:text="@string/exits_buy_selected"
                 android:visibility="gone" />
 
             <TextView
                 android:id="@+id/exit_apply_hint"
                 style="@style/Widget.Fips.Summary"
-                android:text="Connected — the change applies when you leave this screen, without dropping the mesh."
+                android:text="@string/exits_apply_hint"
                 android:visibility="gone" />
 
             <TextView
                 style="@style/SettingsHeader"
-                android:layout_marginTop="8dp"
-                android:text="Add an exit node" />
-
-            <com.google.android.material.textfield.TextInputLayout
-                android:id="@+id/exit_name_layout"
-                style="@style/Widget.Material3.TextInputLayout.OutlinedBox.Dense"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:hint="Name (optional)">
-
-                <com.google.android.material.textfield.TextInputEditText
-                    android:id="@+id/exit_name"
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:imeOptions="actionNext"
-                    android:inputType="text|textCapWords"
-                    android:maxLength="40" />
-            </com.google.android.material.textfield.TextInputLayout>
-
-            <LinearLayout
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="8dp"
-                android:gravity="top"
-                android:orientation="horizontal">
-
-                <com.google.android.material.textfield.TextInputLayout
-                    android:id="@+id/exit_npub_layout"
-                    style="@style/Widget.Material3.TextInputLayout.OutlinedBox.Dense"
-                    android:layout_width="0dp"
-                    android:layout_height="wrap_content"
-                    android:layout_weight="1"
-                    android:hint="npub1…">
-
-                    <com.google.android.material.textfield.TextInputEditText
-                        android:id="@+id/exit_npub"
-                        android:layout_width="match_parent"
-                        android:layout_height="wrap_content"
-                        android:imeOptions="actionDone"
-                        android:inputType="textNoSuggestions|textVisiblePassword" />
-                </com.google.android.material.textfield.TextInputLayout>
-
-                <com.google.android.material.button.MaterialButton
-                    android:id="@+id/exit_add"
-                    style="@style/Widget.Material3.Button.TonalButton"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:layout_marginStart="8dp"
-                    android:layout_marginTop="4dp"
-                    android:text="Add" />
-            </LinearLayout>
-
-            <TextView
-                style="@style/SettingsHeader"
                 android:layout_marginTop="16dp"
-                android:text="Find exit nodes" />
+                android:text="@string/exits_header_find" />
 
             <TextView
-                style="@style/Widget.Fips.Summary"
-                android:layout_marginTop="0dp"
-                android:text="Exits can announce themselves on Nostr, and on the Wi-Fi they are on. Searching asks the mesh relays from Settings and, while you are online, the public relays, and listens on this Wi-Fi — which all then know this phone looked for an exit. What an exit says about itself is its operator's word; adding one does not select it." />
+                style="@style/Widget.Fips.Summary.Info"
+                android:text="@string/exits_find_summary" />
 
             <LinearLayout
                 android:layout_width="match_parent"
@@ -164,7 +109,7 @@
                     android:layout_width="0dp"
                     android:layout_height="wrap_content"
                     android:layout_weight="1"
-                    android:hint="Country, e.g. DE (optional)">
+                    android:hint="@string/exits_country_hint">
 
                     <com.google.android.material.textfield.TextInputEditText
                         android:id="@+id/exit_country"
@@ -181,7 +126,7 @@
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
                     android:layout_marginStart="8dp"
-                    android:text="Search" />
+                    android:text="@string/exits_search" />
             </LinearLayout>
 
             <TextView
@@ -202,41 +147,110 @@
                     android:paddingVertical="4dp" />
             </com.google.android.material.card.MaterialCardView>
 
-            <TextView
-                style="@style/SettingsHeader"
-                android:layout_marginTop="16dp"
-                android:text="This phone" />
+            <!-- Adding an exit by its npub, folded away: searching is the
+                 usual way to find one. -->
+            <com.google.android.material.button.MaterialButton
+                android:id="@+id/exit_add_toggle"
+                style="@style/Widget.Material3.Button.TextButton"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="8dp"
+                android:text="@string/exits_add_by_npub" />
 
-            <com.google.android.material.card.MaterialCardView
-                style="@style/Widget.Fips.Card">
+            <LinearLayout
+                android:id="@+id/exit_add_form"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="vertical"
+                android:visibility="gone">
+
+                <com.google.android.material.textfield.TextInputLayout
+                    android:id="@+id/exit_name_layout"
+                    style="@style/Widget.Material3.TextInputLayout.OutlinedBox.Dense"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:hint="@string/exits_name_hint">
+
+                    <com.google.android.material.textfield.TextInputEditText
+                        android:id="@+id/exit_name"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:imeOptions="actionNext"
+                        android:inputType="text|textCapWords"
+                        android:maxLength="40" />
+                </com.google.android.material.textfield.TextInputLayout>
 
                 <LinearLayout
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:orientation="vertical"
-                    android:padding="16dp">
+                    android:layout_marginTop="8dp"
+                    android:gravity="top"
+                    android:orientation="horizontal">
 
-                    <TextView
-                        style="@style/Widget.Fips.Summary"
-                        android:layout_marginTop="0dp"
-                        android:text="An exit that is not open only carries traffic for npubs its operator has allowed. Send them this one:" />
-
-                    <TextView
-                        android:id="@+id/exit_own_npub"
-                        style="@style/Widget.Fips.Mono"
-                        android:layout_width="match_parent"
+                    <com.google.android.material.textfield.TextInputLayout
+                        android:id="@+id/exit_npub_layout"
+                        style="@style/Widget.Material3.TextInputLayout.OutlinedBox.Dense"
+                        android:layout_width="0dp"
                         android:layout_height="wrap_content"
-                        android:layout_marginTop="8dp"
-                        android:textIsSelectable="true" />
+                        android:layout_weight="1"
+                        android:hint="npub1…">
+
+                        <com.google.android.material.textfield.TextInputEditText
+                            android:id="@+id/exit_npub"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:imeOptions="actionDone"
+                            android:inputType="textNoSuggestions|textVisiblePassword" />
+                    </com.google.android.material.textfield.TextInputLayout>
 
                     <com.google.android.material.button.MaterialButton
-                        android:id="@+id/exit_copy_npub"
-                        style="@style/Widget.Material3.Button.TextButton"
+                        android:id="@+id/exit_add"
+                        style="@style/Widget.Material3.Button.TonalButton"
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
-                        android:text="Copy" />
+                        android:layout_marginStart="8dp"
+                        android:layout_marginTop="4dp"
+                        android:text="@string/exits_add" />
                 </LinearLayout>
-            </com.google.android.material.card.MaterialCardView>
+            </LinearLayout>
+
+            <TextView
+                style="@style/SettingsHeader"
+                android:layout_marginTop="16dp"
+                android:text="@string/exits_header_this_phone" />
+
+            <TextView
+                style="@style/Widget.Fips.Summary.Info"
+                android:text="@string/exits_own_npub_summary" />
+
+            <!-- This phone's npub, as on the Overview: in a field, with a copy icon. -->
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:background="@drawable/bg_field"
+                android:gravity="center_vertical"
+                android:orientation="horizontal"
+                android:paddingVertical="4dp"
+                android:paddingStart="12dp">
+
+                <TextView
+                    android:id="@+id/exit_own_npub"
+                    style="@style/Widget.Fips.Mono"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:paddingVertical="8dp"
+                    android:textIsSelectable="true" />
+
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/exit_copy_npub"
+                    style="@style/Widget.Material3.Button.IconButton"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:contentDescription="@string/identity_copy_public_key"
+                    app:icon="@drawable/ic_copy"
+                    app:iconSize="20dp" />
+            </LinearLayout>
         </LinearLayout>
     </androidx.core.widget.NestedScrollView>
 </LinearLayout>

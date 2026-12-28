@@ -89,10 +89,14 @@ class FipsVpnService : VpnService() {
         // rebind any more (see onUnderlyingNetwork), but those ride the same
         // burst.
         private const val REBIND_SETTLE_MS = 1500L
+        /** How long onDestroy waits for selling to halt, on the main thread. */
+        private const val DESTROY_HALT_WAIT_S = 2L
         // FIPS Hotspot: an open AP other fips nodes run (e.g. an offline mesh
         // island). Auto-joined while the toggle is armed — via suggestion
         // and/or local-only specifier, see startHotspot().
-        private const val HOTSPOT_SSID = "!FIPS"
+        internal const val HOTSPOT_SSID = "!FIPS"
+        /** The SSID as shown: a word joiner after the "!", so no line breaks there. */
+        private const val HOTSPOT_SSID_SHOWN = "!\u2060FIPS"
         // After the user dismissed the specifier approval dialog, don't
         // re-file (and re-prompt) on every scan sighting for this long.
         private const val SPECIFIER_BACKOFF_MS = 15 * 60_000L
@@ -115,9 +119,36 @@ class FipsVpnService : VpnService() {
          * node is torn down and restarted on the same tun fd and the engine
          * reports "not running" for a couple of seconds. Overview's single
          * connect toggle keys off it: during that gap a tap must still mean
-         * "disconnect". Written only by the service; changes no behaviour here.
+         * "disconnect". Written only by the service ([markTunnel]); what the
+         * report job asks for follows it ([ReportJob]).
          */
         @Volatile var tunnelActive: Boolean = false
+            private set
+
+        /**
+         * How selling stands, in a line ([SellStore.line]): the
+         * notification's text, and Overview's card. Null while nothing is
+         * sold.
+         */
+        @Volatile var sellLine: String? = null
+            private set
+
+        /**
+         * UI-visible: a Disconnect is still stopping the engine and closing
+         * the tunnel ([shutdown] to [finishShutdown]). What the updater waits
+         * out before it hands an APK to the installer, since replacing the
+         * app with a tunnel open can leak netd's routing rules.
+         */
+        @Volatile var tearingDown: Boolean = false
+            private set
+
+        /**
+         * UI-visible: why the last connect did not start, where the
+         * Keystore failed to give the identity ([IdentityStore.Unavailable],
+         * its message), or null. Overview shows it in place of "tap to
+         * connect"; the next connect that has an identity clears it.
+         */
+        @Volatile var identityError: String? = null
             private set
     }
 
@@ -126,6 +157,8 @@ class FipsVpnService : VpnService() {
     private var connectivity: ConnectivityManager? = null
     private var networkCallback: ConnectivityManager.NetworkCallback? = null
     @Volatile private var currentUnderlying: Network? = null
+    /** The uplink's NAT64 prefix as selling was last given it ("" for none). */
+    private var nat64Given: String? = null
     private val rebinding = AtomicBoolean(false)
     /** Set by every rebind request; cleared by the worker as it serves them. */
     private val rebindRequested = AtomicBoolean(false)
@@ -152,6 +185,9 @@ class FipsVpnService : VpnService() {
     /** A shutdown's thread is still stopping the engine; see [shutdown]. */
     private val stopping = AtomicBoolean(false)
 
+    /** onDestroy ran: what a shutdown left posted does nothing. Main thread only. */
+    private var destroyed = false
+
     /** A connect arrived during that; [finishShutdown] serves it. */
     private val connectQueued = AtomicBoolean(false)
 
@@ -167,6 +203,21 @@ class FipsVpnService : VpnService() {
     @Volatile private var hotspotNetwork: Network? = null
     @Volatile private var hotspotAddr: String? = null
     @Volatile private var hotspotPrefixLen: Int = 0
+    /** The phone's own Wi-Fi without internet, in a build that sells ([syncLocalWifi]). */
+    @Volatile private var localWifi: LocalWifi? = null
+
+    /** The Wi-Fi the node's second transport is bound to. */
+    private data class SecondWifi(val network: Network, val addr: String, val prefixLen: Int, val local: Boolean)
+
+    /** As the node was last (re)started with; [protectFd] finds its socket by the address. */
+    @Volatile private var secondWifi: SecondWifi? = null
+
+    /** What it is to be now: the Wi-Fi a session sells on, where that is the phone's own, else "!FIPS". */
+    private fun wantedSecondWifi(): SecondWifi? {
+        localWifi?.on?.let { return SecondWifi(it.network, it.addr, it.prefixLen, local = true) }
+        val network = hotspotNetwork ?: return null
+        return SecondWifi(network, hotspotAddr ?: return null, hotspotPrefixLen, local = false)
+    }
     /** The Wi-Fi suggestion filed for city-scale auto-join (null = none). */
     private var hotspotSuggestions: List<WifiNetworkSuggestion>? = null
     /** Watches all Wi-Fi networks to spot a suggestion-joined "!FIPS". */
@@ -186,15 +237,18 @@ class FipsVpnService : VpnService() {
      */
     private var multicastLock: WifiManager.MulticastLock? = null
 
+    /** Selling, in a build that has it: kept going while the node runs. */
+    private val sellKeeper by lazy { SellKeeper(this) { showSelling(it) } }
+
     private fun updateMulticastLock(network: Network?) {
         val lock = multicastLock ?: return
         val onWifi = network != null && connectivity?.getNetworkCapabilities(network)
             ?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) == true
         // mDNS runs when the user enabled it (and the underlay is Wi-Fi) OR
-        // while a FIPS Hotspot is joined (the shim forces LAN discovery on
-        // for the hotspot link — that's the point of joining).
+        // while the node has a second Wi-Fi, a FIPS Hotspot or the one sold
+        // on (the shim forces LAN discovery on for it — that's its point).
         val want = (onWifi && ConfigStore.lanMdns(this)) ||
-            hotspotNetwork != null
+            hotspotNetwork != null || localWifi?.on != null
         if (want && !lock.isHeld) {
             lock.acquire()
             Log.i(TAG, "multicast lock acquired (mDNS active)")
@@ -217,14 +271,14 @@ class FipsVpnService : VpnService() {
      */
     fun protectFd(fd: Int): Boolean {
         val ok = protect(fd)
-        // The shim's hotspot transport binds our address on the "!FIPS"
-        // link; Android routes wildcard/protected sockets via the default
+        // The shim's second transport binds our address on the "!FIPS" link
+        // (or on the Wi-Fi without internet that is sold on); Android routes wildcard/protected sockets via the default
         // network only, so that socket must be explicitly moved onto the
         // local-only hotspot network or its packets egress the wrong
         // interface. Identify it by its bound source address.
-        val network = hotspotNetwork
-        val want = hotspotAddr
-        if (ok && network != null && want != null) {
+        val second = secondWifi
+        if (ok && second != null) {
+            val (network, want) = second
             try {
                 ParcelFileDescriptor.fromFd(fd).use { dup ->
                     val local = Os.getsockname(dup.fileDescriptor) as? InetSocketAddress
@@ -271,7 +325,7 @@ class FipsVpnService : VpnService() {
                 return START_NOT_STICKY
             }
             ACTION_CONNECT -> {
-                val id = identity() ?: return START_NOT_STICKY
+                val id = identity() ?: return notConnecting()
                 val address = id.address
                 // One tunnel per service. The UI tries not to send this twice,
                 // but it cannot be the guard: a second CONNECT landing while
@@ -295,7 +349,7 @@ class FipsVpnService : VpnService() {
                 // turn — see finishShutdown().
                 if (stopping.get()) {
                     Log.i(TAG, "connect queued: the previous shutdown is still stopping the engine")
-                    tunnelActive = true
+                    markTunnel(true)
                     connectQueued.set(true)
                     startForegroundWithNotification(address)
                     return START_STICKY
@@ -320,10 +374,18 @@ class FipsVpnService : VpnService() {
     /**
      * The [Identity], or null on an identity error (logged). Re-read from the
      * Keystore on every use: the secret must not linger in a field, and never
-     * rides in an Intent.
+     * rides in an Intent. A Keystore that fails just now fails the connect
+     * ([identityError]); it never makes a new identity.
      */
     private fun identity(): Identity? {
-        val nsec = IdentityStore.getOrCreate(this)
+        val nsec = try {
+            IdentityStore.getOrCreate(this)
+        } catch (e: IdentityStore.Unavailable) {
+            Log.e(TAG, "identity could not be read just now; not connecting", e)
+            identityError = e.message
+            return null
+        }
+        identityError = null
         val identity = JSONObject(FipsNative.deriveIdentity(nsec))
         if (identity.has("error")) {
             Log.e(TAG, "identity error: ${identity.getString("error")}")
@@ -332,9 +394,35 @@ class FipsVpnService : VpnService() {
         return Identity(nsec, identity.getString("address"), identity.getString("inner_ipv4"))
     }
 
+    /**
+     * ACTION_CONNECT with no identity to connect with. It came in through
+     * startForegroundService, and Android ends an app whose service does not
+     * call startForeground after that, so it is called, and undone at once
+     * unless a tunnel is up or still being taken down (that one keeps its
+     * notification, and its shutdown stops the service).
+     */
+    private fun notConnecting(): Int {
+        startForegroundWithNotification(meshAddress ?: "")
+        if (tunnelActive || stopping.get()) return START_STICKY
+        stopForeground(STOP_FOREGROUND_REMOVE)
+        stopSelf()
+        return START_NOT_STICKY
+    }
+
+    /**
+     * [tunnelActive] made [active]; where that changes it, the report job is
+     * set again for the VPN as it is now ([ReportJob], which asks for a
+     * network only while the VPN is down).
+     */
+    private fun markTunnel(active: Boolean) {
+        if (tunnelActive == active) return
+        tunnelActive = active
+        ReportJob.planLater(applicationContext)
+    }
+
     private fun beginConnect(id: Identity) {
         val config = ConfigStore.buildConfigJson(this, id.nsec)
-        tunnelActive = true
+        markTunnel(true)
         rebindAfterConnect.set(false)
         val attempt = connectAttempt.incrementAndGet()
         startForegroundWithNotification(id.address)
@@ -361,7 +449,7 @@ class FipsVpnService : VpnService() {
         meshAddress = address
         meshInner = inner
         if (ConfigStore.lanMdns(this) ||
-            ConfigStore.hotspotEnabled(this)
+            ConfigStore.hotspotEnabled(this) || SellStore.built
         ) {
             val wifi = applicationContext.getSystemService(WifiManager::class.java)
             multicastLock = wifi?.createMulticastLock("fips-mdns")
@@ -407,9 +495,14 @@ class FipsVpnService : VpnService() {
             // has reported).
             pushNamesOnline(force = true)
             registerNetworkMonitoring()
+            // "!FIPS" is not even asked for where a kept session sells on
+            // the phone's own Wi-Fi.
+            soldOnLocal = SellStore.built && SellStore.session(this)?.optBoolean("local") == true
             startHotspot()
+            startLocalWifi()
             startBle()
             HostsSync.onConnected(this)
+            sellKeeper.start()
             if (rebindAfterConnect.getAndSet(false)) rebindNode()
         }
     }
@@ -521,7 +614,7 @@ class FipsVpnService : VpnService() {
 
     /** Suggest "!FIPS" to the platform for background auto-join (API 31+). */
     private fun addHotspotSuggestion() {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S || !hasFineLocation()) return
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S || !hasFineLocation() || soldOnLocal) return
         val wifi = applicationContext.getSystemService(WifiManager::class.java) ?: return
         val suggestions = listOf(
             WifiNetworkSuggestion.Builder().setSsid(HOTSPOT_SSID).build()
@@ -596,7 +689,7 @@ class FipsVpnService : VpnService() {
      * Stops itself once joined; [clearHotspot] restarts it.
      */
     private fun startScanKick() {
-        if (scanKick != null) return
+        if (scanKick != null || soldOnLocal) return
         val handler = Handler(Looper.getMainLooper())
         val task = object : Runnable {
             override fun run() {
@@ -647,7 +740,7 @@ class FipsVpnService : VpnService() {
      * path owns the free Wi-Fi slot and joins without any dialog).
      */
     private fun maybeFileSpecifier() {
-        if (hotspotCallback != null || hotspotNetwork != null) return
+        if (hotspotCallback != null || hotspotNetwork != null || soldOnLocal) return
         if (System.currentTimeMillis() < specifierBackoffUntil) return
         if (!ConfigStore.hotspotEnabled(this)) return
         val underlayWifi = currentUnderlying?.let { net ->
@@ -680,7 +773,7 @@ class FipsVpnService : VpnService() {
      * beacon, which stands in for roaming between "!FIPS" APs.
      */
     private fun fileSpecifierRequest(bssid: String? = null) {
-        if (hotspotCallback != null) return
+        if (hotspotCallback != null || soldOnLocal || !ConfigStore.hotspotEnabled(this)) return
         val cm = connectivity ?: return
         val specifier = WifiNetworkSpecifier.Builder().setSsid(HOTSPOT_SSID).apply {
             bssid?.let {
@@ -727,6 +820,136 @@ class FipsVpnService : VpnService() {
         }
     }
 
+    /** Watch for a Wi-Fi without internet to sell on, in a build that sells. */
+    private fun startLocalWifi() {
+        val cm = connectivity ?: return
+        if (!SellStore.built) return
+        mainHandler.post {
+            if (!tunnelActive || localWifi != null) return@post
+            localWifi = LocalWifi(cm, { hotspotNetwork }) {
+                // It is the uplink no more, or may be it again.
+                updateUnderlying()
+                updateMulticastLock(currentUnderlying)
+                rebindNode()
+            }.also { it.start() }
+            // At once, not at the next tick: the node is to be on the Wi-Fi.
+            SellStore.onSession = { mainHandler.post { if (localWifi != null) syncLocalWifi() } }
+            syncLocalWifi()
+        }
+    }
+
+    /** Whether the session under way sells on such a Wi-Fi, told to its watcher: asked every few seconds ([showSelling]). */
+    private fun syncLocalWifi() {
+        if (localWifi == null) return // not connected, or no more
+        // One that is over holds the phone to no Wi-Fi: gone from it, "!FIPS"
+        // is joined again.
+        val session = SellStore.onUplink(this, localWifi?.on != null, LocalWifi.seen)
+        val local = session?.optBoolean("local") == true
+        if (local != soldOnLocal) {
+            soldOnLocal = local
+            if (local) {
+                // The node has one second Wi-Fi, and what keeps the Wi-Fi sold
+                // on may be answered by "!FIPS" where the phone is on both; nor
+                // is the phone to change to "!FIPS" as that Wi-Fi drops.
+                Log.i(TAG, "\"$HOTSPOT_SSID\" is not joined while a local Wi-Fi is sold on")
+                removeHotspotSuggestion()
+                stopScanKick()
+                hotspotNetwork?.let { localWifi?.exclude(it) }
+                clearHotspot("makes room for the Wi-Fi sold on")
+                teardownSpecifierRequest()
+            } else {
+                joinHotspot()
+            }
+        }
+        if (local) typeAsLocation()
+        val mobile = session?.optBoolean("roaming") == true || !SellStore.mobileRoams(this)
+        localWifi?.follow(local, session?.optString("ssid")?.ifEmpty { null }, mobile)
+        bindToUplink()
+    }
+
+    /** Whether the session last seen sells on the phone's own Wi-Fi: "!FIPS" is not asked for then. */
+    @Volatile private var soldOnLocal = false
+
+    /** Ask for "!FIPS" again after such a session, as [startHotspot] does; its watchers run on. */
+    private fun joinHotspot() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return
+        if (!ConfigStore.hotspotEnabled(this) || !hasFineLocation()) return
+        // Missing where location was granted, or "!FIPS" switched on, since.
+        if (wifiWatcher == null) registerWifiWatcher()
+        addHotspotSuggestion()
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            if (scanWatcher == null) registerScanWatcher()
+            startScanKick()
+            maybeFileSpecifier()
+        } else {
+            fileSpecifierRequest()
+        }
+    }
+
+    /** The network this process is bound to ([bindToUplink]); null: the system's default. */
+    @Volatile private var boundTo: Network? = null
+
+    /**
+     * The uplink the node's sockets are to be on, in its config. Not cleared
+     * as that is lost for a moment: the node starts again once another is
+     * there, not without any too.
+     */
+    @Volatile private var nodeUplink: Network? = null
+
+    /** What the app was bound to as the node last started again: its sockets are there. */
+    @Volatile private var nodeMadeOn: Network? = null
+    /** Counted up to start it again though [nodeUplink] is the same: made while the app was bound to nothing. */
+    @Volatile private var nodeTurn = 0
+    /** The config the node was last given ([rebindOnce]). */
+    private var nodeConfig: String? = null
+
+    /**
+     * While the phone's own Wi-Fi is sold on, the app's sockets are made on
+     * the uplink: Android keeps a Wi-Fi without internet as the default
+     * network where the owner chose to stay on it, and what the node, its
+     * forwarder and the buyers' connections dial would go out there. Which
+     * network is the default an app under its own tunnel is not told, so
+     * this does not ask. (The node's second transport is moved to the Wi-Fi
+     * by [protectFd] all the same.) A socket stays on the network it was
+     * made on: the node starts again with another ([rebindOnce] puts it
+     * into the config), so a network whose check fails for a moment is
+     * kept while it is there and no other has passed. Never bound to a
+     * network that roams, unless the session may: selling is paused then.
+     */
+    private fun bindToUplink() {
+        val cm = connectivity ?: return
+        val uplink = if (localWifi?.on != null) {
+            val roaming = SellStore.onUplink(this, true, null)?.optBoolean("roaming") == true
+            val usable = candidateNetworks().filter { (_, caps) ->
+                caps != null && (roaming || !SellStore.roams(this, caps))
+            }
+            preferredUnderlying(usable.filter { (_, caps) ->
+                caps?.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED) == true
+            }) ?: boundTo?.takeIf { bound -> usable.any { it.first == bound } }
+        } else {
+            null
+        }
+        val settled = if (uplink != null) nodeMadeOn == uplink else localWifi?.on != null || nodeUplink == null
+        if (uplink == boundTo && !SellStore.unbound && settled) return
+        val bound = cm.bindProcessToNetwork(uplink)
+        if (!bound) {
+            Log.w(TAG, "the app's sockets could not be bound to $uplink")
+            // Bound to one that is gone, nothing would get out.
+            cm.bindProcessToNetwork(null)
+        }
+        // Where buyers' connections would leave is not known then: paused.
+        SellStore.unbound = !bound && uplink != null
+        val now = uplink.takeIf { bound }
+        if (now != boundTo) Log.i(TAG, "the app's sockets go out on ${now ?: "the default network"}")
+        boundTo = now
+        val node = now ?: nodeUplink.takeIf { localWifi?.on != null }
+        if (node == nodeUplink && (now == null || nodeMadeOn == now)) return
+        if (node == nodeUplink) nodeTurn++
+        nodeUplink = node
+        nodeMadeOn = now // as it will be; [rebindOnce] says what it was
+        rebindNode()
+    }
+
     private fun updateHotspot(network: Network, lp: LinkProperties?) {
         val la = lp?.linkAddresses?.firstOrNull { it.address is Inet4Address } ?: return
         val addr = la.address.hostAddress ?: return
@@ -736,7 +959,7 @@ class FipsVpnService : VpnService() {
         hotspotNetwork = network
         hotspotAddr = addr
         hotspotPrefixLen = la.prefixLength
-        hotspotStatus = "$addr on $HOTSPOT_SSID"
+        hotspotStatus = getString(R.string.service_hotspot_joined, addr, HOTSPOT_SSID_SHOWN)
         Log.i(TAG, "FIPS hotspot joined: $addr/${la.prefixLength}; rebinding node")
         stopScanKick()
         updateMulticastLock(currentUnderlying)
@@ -779,6 +1002,19 @@ class FipsVpnService : VpnService() {
 
     /** Full hotspot teardown: specifier, watchers, suggestion, state. */
     private fun stopHotspot() {
+        SellStore.onSession = null
+        localWifi?.stop()
+        localWifi = null
+        secondWifi = null
+        soldOnLocal = false
+        SellStore.unbound = false
+        nodeUplink = null
+        nodeMadeOn = null
+        nodeConfig = null
+        if (boundTo != null) {
+            connectivity?.bindProcessToNetwork(null)
+            boundTo = null
+        }
         teardownSpecifierRequest()
         wifiWatcher?.let { cb ->
             try {
@@ -854,7 +1090,12 @@ class FipsVpnService : VpnService() {
             // — the only entry was skipped above and every app on the phone
             // was captured. Count what was actually added, not what is stored.
             val selfOnly = allowed == 0
-            if (selfOnly) builder.addAllowedApplication(packageName)
+            if (selfOnly) {
+                builder.addAllowedApplication(packageName)
+                // So that this app, alone in its tunnel, may bind itself to
+                // the uplink ([bindToUplink]).
+                builder.allowBypass()
+            }
 
             if (selfOnly) {
                 // Nothing but fips2go is captured, so claim nothing but the
@@ -952,7 +1193,8 @@ class FipsVpnService : VpnService() {
     private fun candidateNetworks(): List<Pair<Network, NetworkCapabilities?>> {
         val cm = connectivity ?: return emptyList()
         val snapshot = synchronized(availableNetworks) { availableNetworks.toList() }
-        return snapshot.filter { it != hotspotNetwork } // never egress internet via "!FIPS"
+        // Never egress internet via "!FIPS", nor the Wi-Fi sold on.
+        return snapshot.filter { it != hotspotNetwork && it != localWifi?.on?.network }
             .map { it to cm.getNetworkCapabilities(it) }
     }
 
@@ -966,7 +1208,7 @@ class FipsVpnService : VpnService() {
      * gets this; the node's own routing is untouched.
      */
     private fun internetValidated(candidates: List<Pair<Network, NetworkCapabilities?>>): Boolean {
-        if (candidates.isEmpty()) {
+        if (synchronized(availableNetworks) { availableNetworks.isEmpty() }) {
             val cm = connectivity ?: return false
             return cm.activeNetwork?.let { cm.getNetworkCapabilities(it) }
                 ?.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED) == true
@@ -1067,8 +1309,28 @@ class FipsVpnService : VpnService() {
         // Internet keeps its transport), so the flag comes first.
         val candidates = candidateNetworks()
         pushNamesOnline(candidates)
-        val network = preferredUnderlying(candidates) ?: return
-        onUnderlyingNetwork(network)
+        val network = preferredUnderlying(candidates)
+        if (network != null) {
+            giveNat64(network)
+            onUnderlyingNetwork(network)
+        }
+        // With none too: the app is not to stay bound to one that is gone.
+        bindToUplink()
+    }
+
+    /**
+     * Selling, where the build has it, refuses the uplink's NAT64 prefix
+     * (a carrier's private IPv4 hosts behind it) as Android has it too,
+     * not only as the phone's resolvers synthesize it: given again as it
+     * changes.
+     */
+    private fun giveNat64(network: Network) {
+        if (!SellStore.built || Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return
+        val prefix = connectivity?.getLinkProperties(network)?.nat64Prefix?.toString().orEmpty()
+        if (prefix == nat64Given) return
+        nat64Given = prefix
+        Log.i(TAG, "selling: the uplink's NAT64 prefix ${prefix.ifEmpty { "none" }}")
+        SellStore.nat64(listOfNotNull(prefix.ifEmpty { null }))
     }
 
     private fun onUnderlyingNetwork(network: Network) {
@@ -1191,14 +1453,22 @@ class FipsVpnService : VpnService() {
         syncBle()
         // Regenerate the config so the rebuilt node reflects current
         // per-network state (the FIPS Hotspot transport overlay). The nsec
-        // is re-decrypted from the Keystore — it must not linger in a field.
+        // is re-decrypted from the Keystore — it must not linger in a field —
+        // and never made anew here: the node runs on the one it started
+        // with, so a Keystore that fails now keeps the previous config.
         val config = try {
-            ConfigStore.buildConfigJson(
-                this, IdentityStore.getOrCreate(this), hotspotAddr, hotspotPrefixLen
-            )
+            val nsec = IdentityStore.current(this)
+                ?: throw IllegalStateException("the identity could not be read")
+            val second = wantedSecondWifi()
+            ConfigStore.buildConfigJson(this, nsec, second?.addr, second?.prefixLen ?: 0, second?.local == true, second?.network?.networkHandle, nodeUplink?.let { "${it.networkHandle}/$nodeTurn" })
+                .also { secondWifi = second }
         } catch (e: Exception) {
             Log.e(TAG, "config rebuild failed; rebinding with previous config", e)
             ""
+        }
+        if (config.isNotEmpty() && config != nodeConfig) {
+            nodeConfig = config
+            nodeMadeOn = boundTo
         }
         val wantIpv6 = wantIpv6Route(currentUnderlying)
         // A replacement tunnel is needed when its routes are wrong (IPv6
@@ -1245,13 +1515,36 @@ class FipsVpnService : VpnService() {
     }
 
     private fun shutdown() {
-        tunnelActive = false
+        markTunnel(false)
         connectQueued.set(false) // a Disconnect outranks a connect still waiting
         connectAttempt.incrementAndGet() // cancels a connect still in flight
         rebindAfterConnect.set(false)
         // One teardown at a time; a second request is served by the first.
         if (!stopping.compareAndSet(false, true)) return
+        tearingDown = true
         HostsSync.onDisconnected()
+        sellKeeper.stop()
+        if (SellStore.built && (SellStore.session(this) != null || SellStore.ending(this))) {
+            // Selling first, while the hotspot it is announced on is still
+            // up: its pause takes the advert away with a goodbye there.
+            // Nothing is rebuilt meanwhile: tunnelActive is off. Or one that
+            // is over still collects what it was paid, over the uplink.
+            thread(name = "fips-disconnect") {
+                sellKeeper.halt()
+                mainHandler.post { tearDown() }
+            }
+        } else {
+            tearDown()
+        }
+    }
+
+    /**
+     * The rest of [shutdown], on the main thread: the networks, then the
+     * engine and the tunnel. Nothing, where the service was destroyed in
+     * the meantime: onDestroy took all of it down.
+     */
+    private fun tearDown() {
+        if (destroyed) return
         stopHotspot()
         stopBle()
         unregisterNetworkMonitoring()
@@ -1274,7 +1567,10 @@ class FipsVpnService : VpnService() {
      * same service instance, with nothing of the old session left to race it.
      */
     private fun finishShutdown() {
+        // Destroyed meanwhile: no connect is served on a service that is gone.
+        if (destroyed) return
         stopping.set(false)
+        tearingDown = false
         if (connectQueued.getAndSet(false)) {
             val id = identity()
             if (id != null) {
@@ -1282,48 +1578,97 @@ class FipsVpnService : VpnService() {
                 beginConnect(id)
                 return
             }
-            tunnelActive = false
+            markTunnel(false)
         }
         stopForeground(STOP_FOREGROUND_REMOVE)
         stopSelf()
     }
 
     override fun onDestroy() {
-        tunnelActive = false
+        destroyed = true
+        markTunnel(false)
         HostsSync.onDisconnected()
+        sellKeeper.stop()
+        // Before the hotspot goes, as in shutdown(); halted already where a
+        // disconnect came first, and on the main thread, so not waited for
+        // long.
+        sellKeeper.halt(DESTROY_HALT_WAIT_S)
         stopHotspot()
         stopBle()
         unregisterNetworkMonitoring()
         releaseMulticastLock()
+        sellKeeper.close()
         FipsNative.stop()
         tunFd?.close()
         tunFd = null
+        tearingDown = false
         super.onDestroy()
     }
 
     override fun onRevoke() {
-        // Another VPN took over or the user disabled us from settings.
-        shutdown()
-        super.onRevoke()
+        // Another VPN took over or the user disabled us from settings. It
+        // may be told on another thread; all of this is the main one's.
+        mainHandler.post {
+            if (destroyed) return@post
+            shutdown()
+            super.onRevoke()
+        }
     }
 
-    private fun startForegroundWithNotification(address: String) {
-        val manager = getSystemService(NotificationManager::class.java)
-        manager.createNotificationChannel(
-            NotificationChannel(CHANNEL_ID, "FIPS VPN", NotificationManager.IMPORTANCE_LOW)
-        )
+    /** The foreground notification: its text is how selling stands, or this phone's mesh address. */
+    private fun notification(address: String): Notification {
         val contentIntent = PendingIntent.getActivity(
             this, 0,
             Intent(this, MainActivity::class.java),
             PendingIntent.FLAG_IMMUTABLE
         )
-        val notification: Notification = Notification.Builder(this, CHANNEL_ID)
-            .setContentTitle("FIPS mesh connected")
-            .setContentText(address)
+        return Notification.Builder(this, CHANNEL_ID)
+            .setContentTitle(getString(R.string.service_notification_title))
+            .setContentText(sellLine ?: address)
             .setSmallIcon(android.R.drawable.ic_lock_lock)
             .setContentIntent(contentIntent)
             .setOngoing(true)
             .build()
+    }
+
+    /** Selling's state ([SellKeeper]), into the notification where it changed it. */
+    private fun showSelling(status: JSONObject?) {
+        syncLocalWifi()
+        val line = status?.let { SellStore.line(this, it) }
+        if (line == sellLine) return
+        sellLine = line
+        if (!tunnelActive) return
+        getSystemService(NotificationManager::class.java)
+            .notify(NOTIFICATION_ID, notification(meshAddress.orEmpty()))
+    }
+
+    /** Whether this service runs as one that may know the location, and so a Wi-Fi's name, with the app closed. */
+    @Volatile private var typedAsLocation = false
+    private var typingFailed = false
+
+    /**
+     * Where location was granted only after the phone connected, become such
+     * a service now: without, the Wi-Fi sold on comes back with no name and
+     * is not known again. Android allows it while the app is in front, so
+     * this is tried until it does.
+     */
+    private fun typeAsLocation() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.UPSIDE_DOWN_CAKE) return
+        if (typedAsLocation || !tunnelActive || !hasFineLocation()) return
+        try {
+            startForegroundWithNotification(meshAddress.orEmpty())
+        } catch (e: Exception) {
+            if (!typingFailed) Log.w(TAG, "the service may not know the location yet", e)
+            typingFailed = true
+        }
+    }
+
+    private fun startForegroundWithNotification(address: String) {
+        val manager = getSystemService(NotificationManager::class.java)
+        manager.createNotificationChannel(
+            NotificationChannel(CHANNEL_ID, getString(R.string.service_channel_name), NotificationManager.IMPORTANCE_LOW)
+        )
+        val notification = notification(address)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
             // The `location` type lets the hotspot Wi-Fi watcher read SSIDs
             // (location-gated) while we run as a service; only legal to
@@ -1333,6 +1678,7 @@ class FipsVpnService : VpnService() {
                 types = types or ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION
             }
             startForeground(NOTIFICATION_ID, notification, types)
+            typedAsLocation = types and ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION != 0
         } else {
             startForeground(NOTIFICATION_ID, notification)
         }

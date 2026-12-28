@@ -80,8 +80,8 @@ fn jstring_text(env: &mut JNIEnv, s: &JString) -> Option<String> {
     env.get_string(s).ok().map(String::from)
 }
 
-/// `deriveIdentity(nsec)` → JSON `{nsec, npub, address}` (generates when
-/// `nsec` is empty) or `{"error": "..."}`.
+/// `deriveIdentity(nsec)` → JSON `{nsec, npub, address, inner_ipv4}` of that
+/// key, or `{"error": "..."}`, for an empty key too: it never makes one.
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_org_fips_android_FipsNative_deriveIdentity(
     mut env: JNIEnv,
@@ -95,6 +95,20 @@ pub extern "system" fn Java_org_fips_android_FipsNative_deriveIdentity(
             Ok(info) => serde_json::to_string(&info).unwrap_or_default(),
             Err(e) => serde_json::json!({ "error": e }).to_string(),
         },
+    );
+    to_jstring(&env, &json)
+}
+
+/// `generateIdentity()` → JSON `{nsec, npub, address, inner_ipv4}` of a new
+/// key: the one way to make an identity.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_org_fips_android_FipsNative_generateIdentity(
+    env: JNIEnv,
+    _class: JClass,
+) -> jstring {
+    let json = guarded(
+        || error_json("generateIdentity"),
+        || serde_json::to_string(&crate::config::generate_identity()).unwrap_or_default(),
     );
     to_jstring(&env, &json)
 }
@@ -374,6 +388,37 @@ pub extern "system" fn Java_org_fips_android_FipsNative_shop(
     to_jstring(&env, &json)
 }
 
+/// `reports(action, paramsJson, dir)` → JSON, see [`crate::report::json`]:
+/// what this phone keeps to report a problem with at an exit (`list`), a
+/// report made (`make`), what is due sent to the public relays (`send`),
+/// and when the job that sends is to run (`next`, in every answer but
+/// `list`'s). Needs no running node: the app's own connections leave by the
+/// phone's network, never through an exit. `send` blocks, some seconds for
+/// each report due; the rest read and write the shop's files. Call off the
+/// main thread.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_org_fips_android_FipsNative_reports(
+    mut env: JNIEnv,
+    _class: JClass,
+    action: JString,
+    params_json: JString,
+    dir: JString,
+) -> jstring {
+    let action = from_jstring(&mut env, &action);
+    let params = from_jstring(&mut env, &params_json);
+    let dir = from_jstring(&mut env, &dir);
+    let json = std::panic::catch_unwind(|| {
+        if dir.is_empty() {
+            return serde_json::json!({ "error": "no directory", "code": "failed" }).to_string();
+        }
+        let params: serde_json::Value = serde_json::from_str(&params).unwrap_or_else(|_| serde_json::json!({}));
+        let now = crate::history::unix_now();
+        crate::report::json(&action, &params, std::path::Path::new(&dir), now).to_string()
+    })
+    .unwrap_or_else(|_| serde_json::json!({ "error": "panic in reports", "code": "failed" }).to_string());
+    to_jstring(&env, &json)
+}
+
 /// `features()` → what this build has: `{"wallet": bool}`. The app asks
 /// before it shows anything of a wallet; the wallet's own export exists only
 /// in a build with it.
@@ -385,8 +430,32 @@ pub extern "system" fn Java_org_fips_android_FipsNative_features(
     let json = serde_json::json!({
         "wallet": cfg!(feature = "wallet"),
         "channels": cfg!(feature = "channels"),
+        "sell": cfg!(feature = "sell"),
     });
     to_jstring(&env, &json.to_string())
+}
+
+/// `sell(action, paramsJson)` → see [`crate::sell::act`]. Only in a build
+/// with the `sell` feature. Blocking; call off the main thread.
+#[cfg(feature = "sell")]
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_org_fips_android_FipsNative_sell(
+    mut env: JNIEnv,
+    _class: JClass,
+    action: JString,
+    params_json: JString,
+) -> jstring {
+    let action = from_jstring(&mut env, &action);
+    let Some(params) = jstring_text(&mut env, &params_json) else {
+        let unread = serde_json::json!({ "error": "what was asked could not be read" });
+        return to_jstring(&env, &unread.to_string());
+    };
+    let json = std::panic::catch_unwind(|| {
+        let params: serde_json::Value = serde_json::from_str(&params).unwrap_or_default();
+        crate::sell::act(&action, &params).to_string()
+    })
+    .unwrap_or_else(|_| serde_json::json!({ "error": "panic in sell" }).to_string());
+    to_jstring(&env, &json)
 }
 
 /// `wallet(action, paramsJson, dir, words)` → see [`crate::wallet::act`].
@@ -454,23 +523,106 @@ pub extern "system" fn Java_org_fips_android_FipsNative_exitProbe(
     to_jstring(&env, &json)
 }
 
-/// `findExits(timeoutMs, country, lanInterface)` → JSON, see
-/// [`crate::engine::find_exits_json`]. Blocking; call off the main thread.
+/// `findExits(timeoutMs, country, lanInterfacesJson, keepDir, shopDir, ownExitsJson)` →
+/// JSON, see [`crate::engine::find_exits_json`]. Blocking; call off the main
+/// thread.
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_org_fips_android_FipsNative_findExits(
     mut env: JNIEnv,
     _class: JClass,
     timeout_ms: jint,
     country: JString,
-    lan_interface: JString,
+    lan_interfaces_json: JString,
+    keep_dir: JString,
+    shop_dir: JString,
+    own_exits_json: JString,
 ) -> jstring {
     let timeout = std::time::Duration::from_millis(timeout_ms.clamp(1000, 30_000) as u64);
     let country = from_jstring(&mut env, &country);
-    let lan_interface = from_jstring(&mut env, &lan_interface);
+    let lan_interfaces_json = from_jstring(&mut env, &lan_interfaces_json);
+    let keep_dir = from_jstring(&mut env, &keep_dir);
+    let shop_dir = from_jstring(&mut env, &shop_dir);
+    let own_exits_json = from_jstring(&mut env, &own_exits_json);
     let json = std::panic::catch_unwind(|| {
-        crate::engine::find_exits_json(timeout, &country, &lan_interface)
+        crate::engine::find_exits_json(
+            timeout,
+            &country,
+            &lan_interfaces_json,
+            &keep_dir,
+            &shop_dir,
+            &own_exits_json,
+        )
     })
     .unwrap_or_else(|_| serde_json::json!({ "error": "panic in findExits" }).to_string());
+    to_jstring(&env, &json)
+}
+
+/// `othersOf(foundJson, timeoutMs, keepDir, npub)` → JSON, see
+/// [`crate::engine::others_json`]. Blocking; call off the main thread.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_org_fips_android_FipsNative_othersOf(
+    mut env: JNIEnv,
+    _class: JClass,
+    found_json: JString,
+    timeout_ms: jint,
+    keep_dir: JString,
+    npub: JString,
+) -> jstring {
+    let timeout = std::time::Duration::from_millis(timeout_ms.clamp(1000, 30_000) as u64);
+    let found_json = from_jstring(&mut env, &found_json);
+    let keep_dir = from_jstring(&mut env, &keep_dir);
+    let npub = from_jstring(&mut env, &npub);
+    let json = std::panic::catch_unwind(|| crate::engine::others_json(&found_json, timeout, &keep_dir, &npub))
+        .unwrap_or_else(|_| serde_json::json!({ "error": "panic in othersOf" }).to_string());
+    to_jstring(&env, &json)
+}
+
+/// `updateCheck(abi, certSha256, timeoutMs)` → JSON, see
+/// [`crate::engine::update_check_json`]: the newest release the publisher
+/// announced on Nostr for this phone, from the public relays and, while the
+/// node runs, the relays on the mesh. Blocking (up to about twice the
+/// timeout); call off the main thread.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_org_fips_android_FipsNative_updateCheck(
+    mut env: JNIEnv,
+    _class: JClass,
+    abi: JString,
+    cert_sha256: JString,
+    timeout_ms: jint,
+) -> jstring {
+    let timeout = std::time::Duration::from_millis(timeout_ms.clamp(1000, 30_000) as u64);
+    let abi = from_jstring(&mut env, &abi);
+    let cert = from_jstring(&mut env, &cert_sha256);
+    let json = std::panic::catch_unwind(|| crate::engine::update_check_json(&abi, &cert, timeout))
+        .unwrap_or_else(|_| serde_json::json!({ "error": "panic in updateCheck" }).to_string());
+    to_jstring(&env, &json)
+}
+
+/// `updateFromMirror(mirror, sha256, size, dest, stallMs)` → JSON, see
+/// [`crate::engine::update_mirror_json`]: the file of that hash and size
+/// from a mirror on the mesh, into `dest` once it holds. Needs the running
+/// node. Blocking (as long as the file takes, up to a cap that grows with
+/// its size, `update::mirror_cap`; given up after `stallMs` of silence);
+/// call off the main thread.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_org_fips_android_FipsNative_updateFromMirror(
+    mut env: JNIEnv,
+    _class: JClass,
+    mirror: JString,
+    sha256: JString,
+    size: jlong,
+    dest: JString,
+    stall_ms: jint,
+) -> jstring {
+    let stall = std::time::Duration::from_millis(stall_ms.clamp(1000, 300_000) as u64);
+    let mirror = from_jstring(&mut env, &mirror);
+    let sha256 = from_jstring(&mut env, &sha256);
+    let dest = from_jstring(&mut env, &dest);
+    let size = u64::try_from(size).unwrap_or(0);
+    let json = std::panic::catch_unwind(|| {
+        crate::engine::update_mirror_json(&mirror, &sha256, size, &dest, stall)
+    })
+    .unwrap_or_else(|_| serde_json::json!({ "error": "panic in updateFromMirror" }).to_string());
     to_jstring(&env, &json)
 }
 

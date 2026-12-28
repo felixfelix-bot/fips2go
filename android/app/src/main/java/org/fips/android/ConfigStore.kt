@@ -40,6 +40,15 @@ object ConfigStore {
      * [DEFAULT_EXIT_MESH_RELAYS].
      */
     const val EXIT_MESH_RELAYS = "exit_mesh_relays"
+    /**
+     * The user's own Nostr npub, pasted once (Settings), not this phone's
+     * fips one: whose follow list is asked of the public relays where a
+     * report of a found exit is named, so that a name the user follows is
+     * said (`shim/src/others.rs`). Read by the app when it asks, never sent
+     * to the node: a change needs no reconnect. Blank = none, and no follow
+     * list is asked.
+     */
+    const val NOSTR_NPUB = "nostr_npub"
 
     /**
      * The relay on the mesh that exits publish to by default: fips-exit's
@@ -49,6 +58,37 @@ object ConfigStore {
      */
     val DEFAULT_EXIT_MESH_RELAYS =
         listOf("ws://npub1lx2m36mtzpvae7caw6tphqzhuyufg82y63p8lvd8n6nvkdkw0thq08hdpz.fips")
+    /**
+     * Mirrors on the mesh an update is downloaded from when the places its
+     * announcement names cannot be reached: one `http://<npub>.fips[:port][/path]`
+     * per line, as typed; [updateMirrors] validates on the way out. A mirror
+     * serves a file at `<path>/<its SHA-256>` (`update.rs`, `mirror/`).
+     * Blank = none. Read when an update is downloaded, so a change needs no
+     * reconnect. Seeded with [DEFAULT_UPDATE_MIRRORS].
+     *
+     * Not `update_mirrors`, the key 0.17 and 0.18 kept the list under with no
+     * default: Settings saves every key, so most installs hold that one, blank,
+     * and seeding it would have reached only those that never saved. It is in
+     * [RETIRED_KEYS], and [applyDefaults] carries what it held over.
+     */
+    const val UPDATE_MIRRORS = "update_mirror_list"
+    /**
+     * Read once, when [UPDATE_MIRRORS] is first written: what a downgraded
+     * build saves under it afterwards is not carried over again, and this
+     * build deletes it at its next start.
+     */
+    private const val UPDATE_MIRRORS_0_18 = "update_mirrors"
+
+    /**
+     * The publisher's own mirror: a Blossom server on a public exit node,
+     * reached over fips, that gets every release (RELEASING.md, step 7;
+     * `mirror/README.md`). Like any mirror it needs no trust, since a file
+     * is held to the hash the publisher signed; it learns that this phone
+     * downloads the update, and is asked only once every place the release
+     * names has failed.
+     */
+    val DEFAULT_UPDATE_MIRRORS =
+        listOf("http://npub1tqyv8849h645keyctnvx39jdqpdtal4w8gleph2s8q34efw3ft6sndtf7r.fips:3000")
     /**
      * Witnesses for public names, one `npub1…` per line, as typed;
      * [witnesses] validates on the way out. Their attestations let a domain
@@ -85,6 +125,9 @@ object ConfigStore {
     const val BLE = "ble_enabled"
     const val INBOUND_FILTER = "inbound_filter"
     const val INBOUND_PORTS = "inbound_ports"
+
+    /** Between two allowed inbound ports: any space, or a comma or semicolon of any script. */
+    private val PORT_SEPARATORS = Regex("[\\s\\p{Z},;،؛，、；]+")
     const val LOG_LEVEL = "log_level"
     /** `dark` (the default), `light` or `system`: the app's colour scheme. */
     const val THEME = "theme"
@@ -201,12 +244,15 @@ object ConfigStore {
      * deleted on first run because a stale value would otherwise keep taking
      * effect with no UI left to change it — `fips_yaml` most of all, since a
      * non-empty one supersedes the entire structured config.
+     * And keys a setting has moved away from: [applyDefaults] has read them
+     * by the time they are deleted.
      */
     private val RETIRED_KEYS = listOf(
         "nostr", "nostr_relays", "stun_servers",
         "udp_bind", "tcp_bind",
         "dns_upstreams", "enable_fips_dns",
         "fips_yaml",
+        UPDATE_MIRRORS_0_18,
     )
 
     fun prefs(context: Context) = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
@@ -234,9 +280,6 @@ object ConfigStore {
 
     /** Seeded on first run so the app connects without any configuration. */
     const val DEFAULT_BOOTSTRAP = "test-de01"
-
-    /** Dropdown entry for a manually configured peer. */
-    const val BOOTSTRAP_CUSTOM = "custom"
 
     /**
      * Candidates for the extra links when [BOOTSTRAP_FALLBACKS] is on, in
@@ -340,6 +383,10 @@ object ConfigStore {
     fun exitLabel(node: ExitNode): String =
         node.name.ifEmpty { "${node.npub.take(12)}…${node.npub.takeLast(6)}" }
 
+    /** [NOSTR_NPUB], where it is an npub; `""` otherwise. */
+    fun nostrNpub(context: Context): String =
+        (prefs(context).getString(NOSTR_NPUB, "") ?: "").trim().takeIf { isNpub(it) } ?: ""
+
     /** The mesh relays for finding exits, validated; at most [MAX_RELAYS]. */
     fun exitMeshRelays(context: Context): List<String> =
         (prefs(context).getString(EXIT_MESH_RELAYS, "") ?: "").lines()
@@ -389,6 +436,42 @@ object ConfigStore {
     /** Lines of [text] that are not a valid mesh relay (for the Settings hint). */
     fun invalidMeshRelays(text: String): List<String> =
         text.lines().map { it.trim() }.filter { it.isNotEmpty() && normalizeMeshRelay(it) == null }
+
+    /** Mirrors an update asks at most (`update::MAX_MIRRORS`). */
+    const val MAX_MIRRORS = 8
+
+    /** The update mirrors on the mesh, validated; at most [MAX_MIRRORS]. */
+    fun updateMirrors(context: Context): List<String> =
+        (prefs(context).getString(UPDATE_MIRRORS, "") ?: "").lines()
+            .mapNotNull { normalizeMirror(it) }.distinct().take(MAX_MIRRORS)
+
+    /**
+     * A mirror on the mesh: `http://<npub>.fips[:port][/path]` (the scheme
+     * may be left out), as `update::parse_mirror` reads it. No `https`: the
+     * mesh is already encrypted and authenticated, and the file is held to
+     * its hash anyway. Null for anything else.
+     */
+    fun normalizeMirror(input: String): String? {
+        val raw = input.trim()
+        if (raw.isEmpty() || raw.any { it.isWhitespace() }) return null
+        val withScheme = if ("://" in raw) raw else "http://$raw"
+        val uri = runCatching { java.net.URI(withScheme) }.getOrNull() ?: return null
+        if (uri.scheme?.lowercase() != "http") return null
+        if (uri.userInfo != null || uri.fragment != null || uri.rawQuery != null) return null
+        val host = uri.host?.lowercase() ?: return null
+        val label = host.removeSuffix(".fips")
+        if (label == host || !isNpub(label)) return null
+        if (uri.port != -1 && uri.port !in 1..65535) return null
+        val port = if (uri.port == -1) "" else ":${uri.port}"
+        val path = (uri.rawPath ?: "").trimEnd('/')
+        // The shim takes printable ASCII only; URI leaves other characters as typed.
+        if (!path.all { it.code in 0x21..0x7e }) return null
+        return "http://$host$port$path"
+    }
+
+    /** Lines of [text] that are not a valid mirror (for the Settings hint). */
+    fun invalidMirrors(text: String): List<String> =
+        text.lines().map { it.trim() }.filter { it.isNotEmpty() && normalizeMirror(it) == null }
 
     /** Witnesses a phone can usefully type; k is bounded by it too. */
     const val MAX_WITNESSES = 8
@@ -551,6 +634,20 @@ object ConfigStore {
             e.putString(EXIT_MESH_RELAYS, (DEFAULT_EXIT_MESH_RELAYS + moved).distinct().joinToString("\n"))
             if (moved.isNotEmpty() && staying.isNotEmpty()) e.putString(NOSTR_RELAYS, staying.joinToString("\n"))
         }
+        if (!p.contains(UPDATE_MIRRORS)) {
+            // New, so no choice of the user's to overwrite. A fresh install,
+            // or one whose old list was blank, gets the default. Mirrors the
+            // user listed stay first, as typed, since mirrors are asked in
+            // order and one of their own may be there to keep the download
+            // to themselves; the default goes after them, unless one of
+            // them already is it, in any spelling, or the list is full.
+            val old = (p.getString(UPDATE_MIRRORS_0_18, "") ?: "").lines()
+                .map { it.trim() }.filter { it.isNotEmpty() }
+            val valid = old.mapNotNull { normalizeMirror(it) }.distinct()
+            val default = DEFAULT_UPDATE_MIRRORS.filter { normalizeMirror(it) !in valid }
+            val list = if (valid.size >= MAX_MIRRORS) old else old + default
+            e.putString(UPDATE_MIRRORS, list.joinToString("\n"))
+        }
         RETIRED_KEYS.filter { p.contains(it) }.forEach { e.remove(it) }
         e.apply()
     }
@@ -615,6 +712,9 @@ object ConfigStore {
         nsec: String,
         hotspotAddr: String? = null,
         hotspotPrefixLen: Int = 0,
+        localWifi: Boolean = false,
+        secondNetwork: Long? = null,
+        uplink: String? = null,
     ): String {
         val p = prefs(context)
 
@@ -667,6 +767,9 @@ object ConfigStore {
             // manual connect through. In the app's private directory: no
             // other UID can reach it. The node creates and removes it.
             .put("control_path", java.io.File(context.filesDir, "control.sock").absolutePath)
+            // The history of this phone's sessions through exits, which the
+            // list of exits reads (shim/src/history.rs): app-private.
+            .put("exit_history_path", java.io.File(context.filesDir, "exit-history").absolutePath)
 
         // Asked only when looking for exits, names on or off.
         exitMeshRelays(context).takeIf { it.isNotEmpty() }?.let {
@@ -713,7 +816,9 @@ object ConfigStore {
         selectedExit(context)?.let { config.put("exit_node", it.npub) }
 
         val inboundPorts = JSONArray()
-        (p.getString(INBOUND_PORTS, "") ?: "").split('\n', ',', ' ')
+        // Persian and Chinese keyboards type their own commas (، ， 、) and
+        // spaces (U+3000); toIntOrNull reads their digits (۸۰۸۰) as well.
+        (p.getString(INBOUND_PORTS, "") ?: "").split(PORT_SEPARATORS)
             .mapNotNull { it.trim().toIntOrNull() }
             .filter { it in 1..65535 }
             .forEach { inboundPorts.put(it) }
@@ -722,9 +827,15 @@ object ConfigStore {
         if (hotspotAddr != null) {
             config.put(
                 "hotspot",
-                JSONObject().put("addr", hotspotAddr).put("prefix_len", hotspotPrefixLen)
+                JSONObject().put("addr", hotspotAddr).put("prefix_len", hotspotPrefixLen).put("local", localWifi)
+                    // As `uplink` below: the same address may come back on another network.
+                    .put("network", secondNetwork)
             )
         }
+
+        // Nothing reads it: with another network under the node's sockets the
+        // config is another, and the node starts again on it.
+        if (uplink != null) config.put("uplink", uplink)
 
         return config.toString()
     }

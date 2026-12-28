@@ -13,8 +13,11 @@ pub mod dns;
 pub mod engine;
 pub mod exit;
 pub mod exitfind;
+pub mod others;
+pub mod runby;
 pub mod filter;
 pub mod forward;
+pub mod history;
 pub mod fragment;
 mod jni_api;
 pub mod logbuf;
@@ -26,10 +29,15 @@ pub mod names;
 pub mod packet;
 pub mod pump;
 pub mod shop;
+pub mod tokens;
+pub mod report;
+pub mod update;
 #[cfg(feature = "wallet")]
 pub mod wallet;
 #[cfg(feature = "channels")]
 pub mod channel;
+#[cfg(feature = "sell")]
+pub mod sell;
 
 /// Called with the raw fd of a socket that must leave on the underlying
 /// network, not through this app's own tunnel: `VpnService.protect`, plus

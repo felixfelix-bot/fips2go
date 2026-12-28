@@ -1,0 +1,37 @@
+# GREEN: the same tree after the fix, at the commit this file lands in.
+# Every line below is pasted from the run, not retyped.
+#
+#   python3 -m pytest tools/baseline/ -q                    -> 28 passed
+#   python3 -m pytest tools/ -q                            -> 43 passed
+#   python3 -I tools/baseline/check_baseline.py            -> exit 0
+#   coverage (tools/baseline/_coverage_driver.py)          -> 97%, 181 stmts, 5 miss
+#
+# The five new drift tests each failed on the pre-fix checker
+# (evidence/baseline/review-round2-red.txt) and pass here. The sixth new test
+# is a negative guard: two IDENTICAL entries under different tables must stay
+# exit 0, so it cannot be RED by construction.
+
+### python3 -m pytest tools/baseline/ -q
+............................                                             [100%]
+28 passed in 1.92s
+exit=0
+
+### python3 -m pytest tools/ -q
+...........................................                              [100%]
+43 passed in 2.32s
+exit=0
+
+### python3 -I tools/baseline/check_baseline.py
+baseline OK: fips2go v0.22.0 @ fr34aky/fips2go 04063a52eb55ea46c54a1687d0e79afd684597ca (9 pins, 3 ABIs)
+exit=0
+
+### python3 -m coverage run --include='tools/baseline/check_baseline.py' tools/baseline/_coverage_driver.py
+exit=0
+
+### python3 -m coverage report -m --fail-under=80
+Name                               Stmts   Miss  Cover   Missing
+----------------------------------------------------------------
+tools/baseline/check_baseline.py     181      5    97%   161, 164, 222, 305, 444
+----------------------------------------------------------------
+TOTAL                                181      5    97%
+exit=0

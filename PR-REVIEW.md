@@ -78,23 +78,27 @@ Do this before reading a single diff hunk.
 
 5. **Untrusted input is treated as hostile.** Anything parsing packets off the
    mesh (`filter.rs`, `packet.rs`, `pump.rs`), DNS responses (`dns.rs`), or
-   GitHub release metadata (`Updater.kt`) is handling attacker-controlled
+   release metadata (`update.rs` from relays, `Updater.kt` from GitHub) is handling attacker-controlled
    bytes. Check bounds, length arithmetic, and what happens on a truncated or
    malformed input. Any authorized node on a ~1000-node public mesh can reach
    this device.
 
 6. **The inbound firewall still default-denies.** `filter.rs` permits only
-   replies to outbound-initiated flows, ICMPv6, and an explicit port
-   allowlist. A change that lets an unsolicited packet reach a covered app
-   re-exposes every listening port on the phone. The flow table must stay
-   bounded and idle-expiring.
+   replies to outbound-initiated flows, an explicit port allowlist, and of
+   ICMPv6 echo requests, echo replies to a ping an app sent and errors
+   quoting a packet this phone sent on a recorded flow. A change that lets
+   an unsolicited packet reach a covered app re-exposes every listening port
+   on the phone. The flow table must stay bounded and idle-expiring.
 
 7. **The identity is not widened.** The nsec is sealed by a non-exportable
    Keystore key. Flag anything that logs it, writes it in plaintext, puts it in
-   an Intent, or broadens where it is readable. Two specific traps:
-   `deriveIdentity("")` means *generate*, so an empty string silently mints a
-   new identity while claiming to restore one; and clipboard copies of it must
-   set `EXTRA_IS_SENSITIVE`.
+   an Intent, or broadens where it is readable. Three specific traps: only
+   `generateIdentity` may make a key (`deriveIdentity` once made one for an
+   empty string, minting a new identity while claiming to restore one);
+   `IdentityStore` may replace the identity only where its sealed copy can
+   never be opened here (`SecureStore.lost`), keeping the old copy aside —
+   never on a Keystore error that may pass, and never under a running node;
+   and clipboard copies of it must set `EXTRA_IS_SENSITIVE`.
 
 8. **The app's own UID is never captured with a default route.** That is
    what keeps the node's underlay out of its own tunnel: most of fips's
@@ -140,12 +144,23 @@ Do this before reading a single diff hunk.
     the suffixes `-<abi>.apk` and `-<abi>.apk.sha256`. Renaming an artifact
     breaks in-app updates for every installed user *silently* — the updater
     just reports "no update". Any change to `release-build.sh` naming needs
-    checking against that.
+    checking against that. The Nostr side has its own contract: `update.rs`
+    reads only events by `update::PUBLISHER`, which a test holds equal to
+    `zapstore.yaml`'s `pubkey`, in the format `zsp` publishes, which
+    `shim/src/update_vectors.json` (0.16.0's real events) holds. A new
+    publisher key means installed apps find nothing on Nostr and fall back
+    to GitHub until they run a build that names the new key. A mirror on
+    the mesh serves a file at `<path>/<sha256>` (`update::parse_mirror`,
+    `mirror/update-mirror.sh`): mirrors already running depend on that
+    form.
 
 15. **Versioning follows the policy.** Pre-1.0 semver: **minor** for new
     user-visible features, **patch** for fixes and polish, `versionCode` a
     plain +1 counter. `1.0` is reserved for the native npub-addressed API
-    milestone.
+    milestone. A change a user would notice adds a line under
+    `[Unreleased]` in `CHANGELOG.md`, in the part that fits (Added,
+    Changed, Fixed, Removed, Security); the version bump moves them under
+    the version (`RELEASING.md`, step 2).
 
 16. **Destructive device behaviour is called out.** Anything that changes
     install, uninstall, identity, or the VPN lifecycle should say so plainly.

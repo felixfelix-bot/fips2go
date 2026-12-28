@@ -1,0 +1,222 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Persian translation of values/strings_shop.xml, made by machine.
+     Corrections are welcome: https://github.com/fr34aky/fips2go -->
+<resources>
+
+    <!-- ===== Buy access screen (ShopActivity) ===== -->
+
+    <string name="shop_back">برگشت</string>
+    <string name="shop_title">خرید دسترسی</string>
+    <string name="shop_title_buy_at">خرید در %1$s</string>
+    <string name="shop_qr_description">کد QR آنچه باید پرداخت شود</string>
+    <string name="shop_open_in_wallet">باز کردن در کیف پول</string>
+    <string name="shop_copy">کپی</string>
+    <string name="shop_packages_about">آنچه خروجی می‌فروشد، به گفته خودش، که از طریق مش پرسیده شده است. پرداخت با یک توکن Cashu از ضرابخانه‌ای که خروجی می‌پذیرد، یا با Lightning یا بیت‌کوین از یکی از کیف پول‌های شما: این برنامه هیچ پولی نگه نمی‌دارد. ارائه آنچه خریده می‌شود بر عهده خروجی است؛ هیچ بازپرداختی وجود ندارد.</string>
+    <string name="shop_packages_about_wallet">آنچه خروجی می‌فروشد، به گفته خودش، که از طریق مش پرسیده شده است. پرداخت با یک توکن Cashu از ضرابخانه‌ای که خروجی می‌پذیرد (از کیف پول این برنامه، یا چسبانده‌شده از کیف پولی دیگر)، یا با Lightning یا بیت‌کوین از یکی از کیف پول‌های شما. ارائه آنچه خریده می‌شود بر عهده خروجی است؛ هیچ بازپرداختی وجود ندارد.</string>
+    <string name="shop_choose_header">یک بسته انتخاب کنید</string>
+    <string name="shop_terms_line">پرداخت با بیت‌کوین · بدون بازپرداخت</string>
+    <string name="shop_terms_info">دربارهٔ خرید در اینجا</string>
+    <string name="shop_price_short">‏%1$s sat برای هر گیگابایت</string>
+    <string name="shop_where_price">%1$s · %2$s</string>
+    <plurals name="shop_days">
+        <item quantity="one">%d روز</item>
+        <item quantity="other">%d روز</item>
+    </plurals>
+    <string name="shop_price_pill">%1$s sat</string>
+    <string name="shop_pay_sheet_title">%1$s · %2$s · %3$s sat</string>
+    <string name="shop_pay_with">پرداخت با</string>
+    <string name="shop_way_lightning_sub">از هر کیف پول لایتنینگ</string>
+    <string name="shop_way_wallet">کیف پول برنامه</string>
+    <string name="shop_way_wallet_sub">‏%1$s sat در ضرابخانه‌هایی که این خروجی می‌پذیرد</string>
+    <string name="shop_way_wallet_sub_plain">از کیف پول این برنامه</string>
+    <string name="shop_way_token">توکن Cashu</string>
+    <string name="shop_way_token_sub">یکی از کیف پولتان بچسبانید</string>
+    <string name="shop_way_onchain_sub">کندتر: منتظر یک تأیید می‌ماند</string>
+    <string name="shop_left">‏%1$s باقی‌مانده</string>
+    <string name="shop_package_line">بسته %1$s · %2$s</string>
+    <string name="shop_package_line_until">بسته %1$s · %2$s · تا %3$s</string>
+    <string name="shop_meter_short">مصرف از %1$s: %2$s (خروجی) · %3$s (این گوشی)</string>
+    <string name="shop_meter_short_shared">مصرف از %1$s: %2$s (خروجی، همهٔ اعضا) · %3$s (این گوشی)</string>
+    <string name="shop_your_package_header">بسته شما</string>
+    <string name="shop_use_on_this_phone">استفاده در این گوشی</string>
+    <string name="shop_take_phone_out">خارج کردن این گوشی</string>
+    <string name="shop_show_key">نمایش کلید آن</string>
+
+    <string name="shop_connect_first">ابتدا به مش وصل شوید: پرسش از خروجی از طریق مش انجام می‌شود.</string>
+    <string name="shop_asking_exit">در حال پرسیدن از خروجی…</string>
+    <string name="shop_exit_not_asked">پرسیدن از خروجی ممکن نشد: %1$s</string>
+
+    <string name="shop_phone_in_package">این گوشی در بسته %1$s است: %2$s، %3$s باقی‌مانده</string>
+    <string name="shop_phone_in_package_until">این گوشی در بسته %1$s است: %2$s، %3$s باقی‌مانده، تا %4$s</string>
+    <string name="shop_phone_ipv6_only">%1$s. ترافیک فقط از طریق IPv6 جابه‌جا می‌شود: دستگاه دیگری نشانی داخلی این گوشی را دارد</string>
+    <string name="shop_sells_nothing_now">فعلاً هیچ بسته‌ای نمی‌فروشد (شاید ضرابخانه‌اش در دسترس نباشد).</string>
+    <string name="shop_sells_nothing">هیچ بسته‌ای نمی‌فروشد.</string>
+    <string name="shop_pay_lightning">Lightning</string>
+    <string name="shop_pay_onchain">درون‌زنجیره‌ای</string>
+
+    <!-- Paying as you go, through a payment channel -->
+
+    <string name="shop_channel_asking">پرداخت به‌اندازه مصرف: در حال پرسیدن از خروجی…</string>
+    <string name="shop_channel_error">پرداخت به‌اندازه مصرف: %1$s</string>
+    <string name="shop_channel_none">پرداخت به‌اندازه مصرف: این خروجی فعلاً هیچ کانال پرداختی نمی‌پذیرد.</string>
+    <string name="shop_channel_offer">پرداخت به‌اندازه مصرف: تا %1$d sat از کیف پول این برنامه را، برای %2$d تا %3$d ساعت، در کانالی به سوی این خروجی قفل کنید. کانال هزینه بایت‌ها را همزمان با مصرف، کمی جلوتر، می‌پردازد؛ آنچه نپرداخته هنگام بستن کانال به کیف پول برمی‌گردد — یا تمام آن پس از انقضای کانال — هر کاری که خروجی بکند.</string>
+    <string name="shop_channel_open_action">باز کردن کانال</string>
+    <string name="shop_channel_state_open">کانالی در %1$s: باز. در %2$s منقضی می‌شود.</string>
+    <string name="shop_channel_state_locked">کانالی در %1$s: در ضرابخانه قفل شده، و هنوز خروجی آن را نپذیرفته است. در %2$s منقضی می‌شود.</string>
+    <string name="shop_channel_state_locking">کانالی در %1$s: در حال قفل شدن در ضرابخانه. در %2$s منقضی می‌شود.</string>
+    <string name="shop_channel_paid_bought">%1$d از %2$d sat پرداخت شده، که %3$s خریده است.</string>
+    <string name="shop_channel_package_left">بسته %1$s: %2$s باقی‌مانده (%3$s).</string>
+    <string name="shop_channel_paid">%1$d از %2$d sat پرداخت شده.</string>
+    <string name="shop_channel_not_heard">پاسخی از خروجی نیامد: %1$s</string>
+    <string name="shop_channel_keeping">پرداخت همزمان با مصرف: هر نیم دقیقه یک بررسی، تا وقتی برنامه در حال اجراست.</string>
+    <string name="shop_channel_pay_more">پرداخت بیشتر</string>
+    <string name="shop_channel_keep_stop">توقف پرداخت همزمان با مصرف</string>
+    <string name="shop_channel_keep_start">پرداخت همزمان با مصرف</string>
+    <string name="shop_channel_go_on">ادامه دادن</string>
+    <string name="shop_close">بستن</string>
+    <string name="shop_hint_sat">sat</string>
+    <string name="shop_channel_open_message">چه مقدار از کیف پول در آن قفل شود، حداکثر %1$d sat. کارمزدهای ضرابخانه برای قفل کردن و پایان دادن به آن از همین مبلغ کم می‌شود.</string>
+    <string name="shop_open">باز کردن</string>
+    <string name="shop_cancel">لغو</string>
+    <string name="shop_making_token">در حال ساخت توکن در کیف پول این برنامه…</string>
+    <string name="shop_making_token_offline">اینترنت نیست: پرداخت با سکه‌های کیف پول این برنامه؛ باقی‌مانده برمی‌گردد…</string>
+    <string name="shop_wallet_no_internet">این گوشی اینترنت ندارد و ضرابخانهٔ کیف پول در دسترس نیست.</string>
+    <string name="shop_change_came">%1$d sat به‌عنوان باقی‌مانده به کیف پول برگشت.</string>
+    <string name="shop_change_to_come">باقی‌مانده هنوز برنگشته است: کیف پول وقتی گوشی دوباره اینترنت داشته باشد، آن را از ضرابخانه می‌خواهد.</string>
+    <string name="shop_channel_locking_offering">در حال قفل کردن آن در ضرابخانه، و پیشنهاد آن به خروجی…</string>
+    <string name="shop_token_back">‏%1$s توکن به کیف پول برگشت.</string>
+    <string name="shop_channel_opened">کانال باز است: اکنون می‌تواند هزینه بایت‌ها را بپردازد.</string>
+    <string name="shop_channel_pay_title">پرداخت بیشتر از طریق کانال</string>
+    <string name="shop_channel_pay_message">‏%1$d sat دیگر برای پرداخت باقی دارد. آنچه پرداخت شود، به قیمت خروجی بایت می‌خرد.</string>
+    <string name="shop_pay">پرداخت</string>
+    <string name="shop_channel_paid_more">‏%1$d sat بیشتر پرداخت شد.</string>
+    <string name="shop_channel_close_title">کانال بسته شود؟</string>
+    <string name="shop_channel_close_message">خروجی آنچه را پرداخت شده از ضرابخانه برمی‌دارد، و آنچه پرداخت نشده به کیف پول برمی‌گردد. پس از آن می‌توان کانال دیگری باز کرد.</string>
+    <string name="shop_channel_closing">در حال درخواست بستن کانال از خروجی…</string>
+    <string name="shop_channel_over">کانال به پایان رسید: %1$d sat برگشت.</string>
+    <string name="shop_channel_over_bringing">کانال به پایان رسید: %1$d sat برگشت. در حال آوردن آن به کیف پول…</string>
+    <string name="shop_channel_aside_title">کانال کنار گذاشته شود؟</string>
+    <string name="shop_channel_aside_message">پایان دادن به آن ممکن نشد: %1$s\n\nاگر کنار گذاشته شود، دیگر چیزی درباره آن پرسیده نمی‌شود، و می‌توان کانال دیگری باز کرد. کلید آن و آنچه قفل کرده، همراه با هر بخشی از آن که خرج نشده، روی این گوشی نگه داشته می‌شود؛ خودبه‌خود به کیف پول برنمی‌گردد.</string>
+    <string name="shop_channel_aside_confirm">کنار گذاشتن</string>
+    <string name="shop_channel_aside_done">کانال کنار گذاشته شد.</string>
+    <string name="shop_leave_it">همان‌طور بماند</string>
+    <string name="shop_channel_home">‏%1$d sat از یک کانال به کیف پول برگشت.</string>
+    <string name="shop_channel_home_failed">آنچه از یک کانال برگشت به کیف پول وارد نشد: %1$s</string>
+
+    <!-- Buying a package -->
+
+    <string name="shop_add_title">به بسته شما افزوده شود؟</string>
+    <string name="shop_add_message">بایت‌های آن می‌توانند به بسته‌ای که کلیدش روی این گوشی است افزوده شوند، یا بسته جداگانه‌ای بسازند.</string>
+    <string name="shop_add_to_it">افزودن به آن</string>
+    <string name="shop_add_new">بسته جدید</string>
+    <string name="shop_token_title">پرداخت با توکن Cashu</string>
+    <string name="shop_token_message">توکنی از کیف پولتان بچسبانید، از ضرابخانه‌ای که خروجی می‌پذیرد و به ارزش قیمت بسته. همان توکن دوباره، همان خرید است.</string>
+    <string name="shop_paying_token">در حال پرداخت با توکن…</string>
+    <string name="shop_paid">پرداخت شد: %1$d sat رسید.</string>
+    <string name="shop_paid_fee">پرداخت شد: %1$d sat پس از کسر کارمزد %2$d sat ضرابخانه رسید.</string>
+    <string name="shop_paid_again">پرداخت شد: %1$d sat رسید (این توکن پیش‌تر آن را خریده بود).</string>
+    <string name="shop_paid_fee_again">پرداخت شد: %1$d sat پس از کسر کارمزد %2$d sat ضرابخانه رسید (این توکن پیش‌تر آن را خریده بود).</string>
+    <string name="shop_wallet_paid">از کیف پول این برنامه پرداخت شد: %1$d sat رسید.</string>
+    <string name="shop_wallet_paid_fee">از کیف پول این برنامه پرداخت شد: %1$d sat پس از کسر کارمزد %2$d sat ضرابخانه رسید.</string>
+    <string name="shop_wallet_paid_again">از کیف پول این برنامه پرداخت شد: %1$d sat رسید (این توکن پیش‌تر آن را خریده بود).</string>
+    <string name="shop_wallet_paid_fee_again">از کیف پول این برنامه پرداخت شد: %1$d sat پس از کسر کارمزد %2$d sat ضرابخانه رسید (این توکن پیش‌تر آن را خریده بود).</string>
+    <string name="shop_added_to_package">به بسته %1$s افزوده شد.</string>
+    <string name="shop_new_package">بسته %1$s.</string>
+    <string name="shop_key_not_kept">مهم: کلید آن روی این گوشی نگه داشته نشد (%1$s): %2$s — آن را یادداشت کنید.</string>
+    <string name="shop_key_kept">کلید آن روی این گوشی نگه داشته می‌شود.</string>
+    <string name="shop_key_not_had">کلید آن دریافت نشد (%1$s).</string>
+    <string name="shop_key_none_kept">هیچ کلیدی از آن روی این گوشی نگه داشته نمی‌شود.</string>
+    <string name="shop_tokens_given">توکن‌های گزارش برای %1$d sat دریافت شد: روی این گوشی نگه داشته می‌شود تا بتوان مشکلی را با این خروجی گزارش کرد.</string>
+    <string name="shop_tokens_waiting">توکن‌های گزارش آن هنوز امضا نشده‌اند: دفعهٔ بعد که فروشگاه این خروجی باز شود، دوباره درخواست می‌شوند.</string>
+    <string name="shop_tokens_none_exit">این خروجی برای این خرید توکن گزارش نداد: نمی‌توان مشکلی را با آن گزارش کرد.</string>
+    <string name="shop_tokens_none">هیچ توکن گزارشی درخواست نشد (هیچ رله‌ای که کلیدهای خروجی را برای آن‌ها داشت پاسخ نداد، یا ساعت این گوشی اشتباه است): نمی‌توان مشکلی را با این خرید گزارش کرد.</string>
+
+    <!-- This app's own wallet -->
+
+    <string name="shop_wallet_loading">کیف پول این برنامه…</string>
+    <string name="shop_wallet_open">باز کردن کیف پول</string>
+    <string name="shop_wallet_none">کیف پول این برنامه: هنوز ساخته نشده است. اگر در صفحه کیف پول ساخته شود، اینجا با توکنی از ضرابخانه‌ای که این خروجی می‌پذیرد پرداخت می‌کند.</string>
+    <string name="shop_wallet_unreadable">کیف پول این برنامه خوانده نشد: %1$s</string>
+    <string name="shop_wallet_holds">کیف پول این برنامه %1$d sat دارد، که %2$d از آن در ضرابخانه‌هایی است که این خروجی می‌پذیرد.</string>
+    <string name="shop_wallet_token_unknown">معلوم نیست توکنی به مبلغ %1$d sat برای بسته %2$s رسیده باشد. همان توکن دوباره، همان خرید است؛ یا آن را در صفحه کیف پول پس بگیرید.</string>
+    <string name="shop_wallet_send_again">ارسال دوباره</string>
+    <string name="shop_wallet_pay_title">از کیف پول این برنامه پرداخت شود؟</string>
+    <string name="shop_wallet_pay_message">‏%1$d sat برای %2$s، به‌صورت توکنی از ضرابخانه‌ای که این خروجی می‌پذیرد، به‌علاوه کارمزد ضرابخانه برای نقد کردن آن. هیچ بازپرداختی وجود ندارد.</string>
+    <string name="shop_sending_again">در حال ارسال دوباره توکن…</string>
+    <string name="shop_resend_add_message">اگر توکن بار اول نرسید، بایت‌هایش می‌توانند به بسته‌ای که کلیدش روی این گوشی است افزوده شوند، یا بسته جداگانه‌ای بسازند. اگر رسید، همان چیزی را خریده که آن بار خرید.</string>
+    <string name="shop_paying_wallet_token">در حال پرداخت با توکن کیف پول…</string>
+    <string name="shop_token_kept">‏%1$s توکن در کیف پول نگه داشته شد: از همین‌جا دوباره بفرستیدش.</string>
+    <string name="shop_refused_not_taken_back">رد شد: %1$s. توکن پس گرفته نشد (%2$s): صفحه کیف پول را ببینید.</string>
+    <string name="shop_refused_taken_back">رد شد: %1$s. توکن به کیف پول پس گرفته شد: %2$d sat.</string>
+
+    <!-- Paying an order: a Lightning invoice or a bitcoin address -->
+
+    <string name="shop_asking_invoice">در حال درخواست صورتحساب…</string>
+    <string name="shop_asking_address">در حال درخواست نشانی…</string>
+    <plurals name="shop_order_title">
+        <item quantity="one">‏%1$s: %2$s، %3$d روز، به قیمت %4$d sat</item>
+        <item quantity="other">‏%1$s: %2$s، %3$d روز، به قیمت %4$d sat</item>
+    </plurals>
+    <string name="shop_order_onchain">‏%1$d sat به این نشانی بفرستید. هر مقداری که برسد و تأیید شود، به همان نرخ خرید می‌کند.</string>
+    <string name="shop_order_onchain_by">‏%1$d sat به این نشانی بفرستید. هر مقداری که تا %2$s برسد و تأیید شود، به همان نرخ خرید می‌کند.</string>
+    <string name="shop_order_invoice">این صورتحساب %1$d sat را از یک کیف پول Lightning بپردازید.</string>
+    <string name="shop_order_invoice_by">این صورتحساب %1$d sat را تا %2$s از یک کیف پول Lightning بپردازید.</string>
+    <string name="shop_order_late">طبق ساعت این گوشی، مهلت آن از قبل تمام شده است: یکی از دو ساعت اشتباه است.</string>
+    <string name="shop_order_waiting">در انتظار پرداخت…</string>
+    <string name="shop_order_checking">دیگر نمی‌توان آن را پرداخت. هنوز دنبال آنچه به‌موقع پرداخت شده می‌گردد…</string>
+    <string name="shop_order_expired">سفارش به پایان رسید، و چیزی برای آن پرداخت نشد.</string>
+    <string name="shop_no_wallet_app">هیچ کیف پولی در این گوشی آن را باز نمی‌کند: به جایش آن را کپی کنید</string>
+    <string name="shop_clip_address">نشانی</string>
+    <string name="shop_clip_invoice">صورتحساب</string>
+    <string name="shop_copied">کپی شد</string>
+
+    <!-- The package whose key this phone keeps -->
+
+    <string name="shop_package_empty">هیچ کس در آن نیست.</string>
+    <string name="shop_remove">حذف</string>
+    <string name="shop_key_title">بسته %1$s</string>
+    <string name="shop_key_message">کلید آن:\n\n%1$s\n\nهر کس آن را داشته باشد می‌بیند چه کسانی در بسته هستند، اعضا را از آن خارج می‌کند و به حجم آن می‌افزاید. آن را به دستگاه دیگری از خودتان بدهید تا آن هم در بسته قرار بگیرد.</string>
+    <string name="shop_clip_package_key">کلید بسته</string>
+    <string name="shop_key_copied">کلید کپی شد</string>
+    <string name="shop_reports_header">گزارش‌ها</string>
+    <string name="shop_report">گزارش یک مشکل</string>
+    <string name="shop_report_none">هیچ خریدی در اینجا توکن گزارش ندارد.</string>
+    <string name="shop_report_waiting">توکن‌های گزارشِ یکی از خریدهای اینجا هنوز امضا نشده‌اند: دفعهٔ بعد که فروشگاه این خروجی باز شود، دوباره درخواست می‌شوند.</string>
+    <string name="shop_report_due">گزارش «%1$s» برای %2$s، با پشتوانهٔ %3$d sat: از %4$s به بعد فرستاده می‌شود.</string>
+    <string name="shop_report_sent">گزارش «%1$s» برای %2$s، با پشتوانهٔ %3$d sat: در %4$s فرستاده شد.</string>
+    <string name="shop_report_not_sent">گزارش «%1$s» برای %2$s، با پشتوانهٔ %3$d sat: فرستاده نشد، چون منقضی شد یا گزارش قبلی هنگام ساخته‌شدنش فرستاده شد. برای جایگزینی، دوباره گزارش دهید.</string>
+    <string name="report_title">گزارش مشکلی با این خروجی</string>
+    <string name="report_about">گزارش با کلیدی از آنِ خودش به رله‌های عمومی Nostr می‌رود، هرگز با npub این گوشی، و توکن‌های گزارشِ یکی از خریدهای اینجا را با خود دارد تا خوانندگان بدانند که هزینه‌اش پرداخت شده است. ۲ تا ۲۶ ساعت دیگر، در زمانی که تصادفی انتخاب می‌شود، فرستاده می‌شود. رله‌ها نشانی IP این گوشی را می‌بینند.</string>
+    <string name="report_problem_unreachable">دسترس‌ناپذیر</string>
+    <string name="report_problem_unreachable_about">پرداخت را گرفت و نمی‌شد به آن دسترسی پیدا کرد.</string>
+    <string name="report_problem_not_served">خدمت نداد</string>
+    <string name="report_problem_not_served_about">در حالی که بسته هنوز داده و زمان داشت، از عبور دادن ترافیک دست کشید.</string>
+    <string name="report_problem_broken">خراب</string>
+    <string name="report_problem_broken_about">دسترس‌پذیر بود، اما چیزی از آن عبور نکرد، یا به نام‌ها پاسخ داده نشد.</string>
+    <string name="report_problem_advert_wrong">آگهی نادرست</string>
+    <string name="report_problem_advert_wrong_about">آنچه دربارهٔ خودش می‌گوید درست نیست: کشورش یا سرعتش.</string>
+    <string name="report_day">روزی که رخ داد (UTC)</string>
+    <string name="report_send">گزارش</string>
+    <string name="report_made">گزارش «%1$s» برای %2$s ساخته شد، با پشتوانهٔ توکن‌های گزارش به ارزش %3$d sat. از %4$s به بعد به رله‌های عمومی فرستاده می‌شود.</string>
+    <string name="report_replaces">جایگزین گزارشی می‌شود که پیش‌تر ساخته شده بود.</string>
+    <string name="report_not_made">گزارش ساخته نشد: %s</string>
+    <string name="shop_report_named">به نام %s.</string>
+    <string name="report_withdraw">پس گرفتن</string>
+    <string name="report_withdrawn">پس گرفته شد: فرستاده نمی‌شود.</string>
+    <string name="report_withdraw_sent">پیش‌تر به رله‌ها رفته است: نمی‌توان آن را پس گرفت، فقط می‌توان با گزارشی تازه‌تر جایگزینش کرد.</string>
+    <string name="report_not_withdrawn">پس گرفته نشد: %s</string>
+    <string name="report_name">نام خود را پای آن بگذارید</string>
+    <string name="report_name_title">نام خود را پای این گزارش بگذارید؟</string>
+    <string name="report_name_about">از امضاکنندهٔ Nostr شما کلید عمومی‌تان خواسته می‌شود، سپس امضای نامی برای این گزارش. هر کس گزارش را بخواند خواهد دید که کلید شما از این خروجی خرید کرده است، و دنبال‌کنندگانتان نام شما را کنار آن می‌بینند. پس از فرستاده‌شدن، پس گرفتنی نیست. هرگز کلید fips این گوشی نیست، که خروجی آن را می‌شناسد.</string>
+    <string name="report_name_continue">ادامه</string>
+    <string name="report_name_rejected">امضاکننده امضا نکرد: نامی پای گزارش گذاشته نشد.</string>
+    <string name="report_name_failed">نمی‌شد از امضاکننده پرسید: نامی پای گزارش گذاشته نشد.</string>
+    <string name="report_named_with">نام شما همراه گزارش از %s به بعد به رله‌ها فرستاده می‌شود.</string>
+    <string name="report_named_alone">نام شما به‌تنهایی از %s به بعد به رله‌ها فرستاده می‌شود.</string>
+    <string name="report_name_own">این کلید fips خودِ این گوشی است که خروجی آن را می‌شناسد: نام، از آنِ کلید Nostr خود شماست، هرگز از آنِ گره.</string>
+    <string name="report_name_not_made">نامی پای گزارش گذاشته نشد: %s</string>
+    <string name="shop_order_title_term">‏%1$s: %2$s، %3$s، به قیمت %4$d sat</string>
+    <string name="shop_paused">این گره خروجی موقتاً متوقف است: تا ادامه ندهد چیزی نمی‌فروشد و کسی را عبور نمی‌دهد. بسته‌ای که نزد اوست به اندازهٔ مدت توقف دیرتر تمام می‌شود.</string>
+    <string name="shop_channel_paused">گره خروجی موقتاً متوقف است: تا ادامه ندهد چیزی پیشاپیش پرداخت نمی‌شود.</string>
+    <string name="shop_channel_full">گره خروجی اکنون برای بیشتر جا ندارد: تا جا باز نشود چیزی پیشاپیش پرداخت نمی‌شود.</string>
+</resources>

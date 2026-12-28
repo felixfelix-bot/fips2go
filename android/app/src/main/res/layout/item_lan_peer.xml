@@ -17,6 +17,7 @@
 
         <TextView
             android:id="@+id/lan_npub"
+            android:textAlignment="viewStart"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:fontFamily="monospace"
@@ -25,6 +26,7 @@
 
         <TextView
             android:id="@+id/lan_detail"
+            android:textAlignment="viewStart"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:textColor="?attr/colorOnSurfaceVariant"
@@ -36,7 +38,7 @@
         android:layout_width="wrap_content"
         android:layout_height="wrap_content"
         android:layout_marginStart="8dp"
-        android:text="● connected"
+        android:text="@string/diag_lan_connected"
         android:textColor="@color/status_ok"
         android:textSize="12sp"
         android:visibility="gone" />
@@ -49,5 +51,5 @@
         android:layout_marginStart="8dp"
         android:minHeight="0dp"
         android:paddingVertical="4dp"
-        android:text="Connect" />
+        android:text="@string/diag_lan_connect" />
 </LinearLayout>

@@ -1,0 +1,96 @@
+{
+  "name": "fips2go v0.22.0 @ fr34aky/fips2go 04063a52eb55ea46c54a1687d0e79afd684597ca",
+  "measured": "2026-12-26",
+  "measured_on": "x280 (Ubuntu 24.04.3, Intel i5-8350U, no /dev/kvm); emulator lane on t440 (KVM)",
+  "description": "What a reproducible build of this release is. tools/baseline/check_baseline.py reads the tree and fails on any drift from this file, so a pin bumped in one manifest and not another, or an ABI dropped from one of the three places that list them, is caught before a build rather than after one. Refresh it deliberately, in the same commit as the change that moved a value.",
+  "upstream": {
+    "repo": "fr34aky/fips2go",
+    "default_branch": "main",
+    "commit": "04063a52eb55ea46c54a1687d0e79afd684597ca",
+    "tag": "v0.22.0",
+    "note": "main and v0.22.0 are the same commit. The tag is a lightweight ref: it points straight at the commit, so `git rev-parse v0.22.0` is the commit and not a tag object."
+  },
+  "fork": {
+    "repo": "felixfelix-bot/fips2go",
+    "default_branch": "main",
+    "parent": "fr34aky/fips2go",
+    "pre_sync_commit": "05fe47549ded",
+    "pre_sync_describe": "v0.16.0-3-g05fe475",
+    "pre_sync_state": "behind upstream main by 262 files and 27 commits between v0.21.0 and v0.22.0; fast-forwardable, with no fork-only commits on main"
+  },
+  "pins": {
+    "fips": {
+      "rev": "eb6b539",
+      "full": "eb6b53963a7584ea4341eef70c0c5fcef9ba7a71",
+      "url": "https://github.com/fr34aky/fips",
+      "package": "fips-mesh",
+      "manifests": ["shim/Cargo.toml", "smoke/Cargo.toml"],
+      "locks": ["shim/Cargo.lock", "smoke/Cargo.lock"],
+      "dockerfile_arg": "exit-node/Dockerfile"
+    },
+    "fips-exit-pay": {
+      "rev": "05bfd87",
+      "full": "05bfd87cb8a4cde3a7071ef74ee72a025db3d2c9",
+      "url": "https://github.com/fr34aky/fips-exit",
+      "package": "fips-exit-pay",
+      "manifests": ["shim/Cargo.toml"],
+      "locks": ["shim/Cargo.lock"]
+    },
+    "fips-exit-coins": {
+      "rev": "05bfd87",
+      "url": "https://github.com/fr34aky/fips-exit",
+      "manifests": ["shim/Cargo.toml"]
+    },
+    "fips-exit-channel": {
+      "rev": "05bfd87",
+      "url": "https://github.com/fr34aky/fips-exit",
+      "manifests": ["shim/Cargo.toml"]
+    },
+    "fips-exit-payd": {
+      "rev": "05bfd87",
+      "url": "https://github.com/fr34aky/fips-exit",
+      "manifests": ["shim/Cargo.toml"]
+    },
+    "fips-exit-net": {
+      "rev": "05bfd87",
+      "url": "https://github.com/fr34aky/fips-exit",
+      "manifests": ["shim/Cargo.toml"]
+    },
+    "fips-exit-proto": {
+      "rev": "05bfd87",
+      "url": "https://github.com/fr34aky/fips-exit",
+      "manifests": ["shim/Cargo.toml"]
+    },
+    "pubdom-core": {
+      "rev": "8a64884",
+      "url": "https://github.com/fr34aky/fips-pub-domains",
+      "manifests": ["shim/Cargo.toml"]
+    },
+    "pubdom-resolve": {
+      "rev": "8a64884",
+      "url": "https://github.com/fr34aky/fips-pub-domains",
+      "manifests": ["shim/Cargo.toml"]
+    }
+  },
+  "abis": ["arm64-v8a", "armeabi-v7a", "x86_64"],
+  "abi_sources": [
+    "build-native.sh",
+    "android/app/build.gradle.kts",
+    "rust-toolchain.toml"
+  ],
+  "rust": {
+    "channel": "1.94.1"
+  },
+  "android": {
+    "applicationId": "org.fips.android",
+    "namespace": "org.fips.android",
+    "versionCode": 48,
+    "versionName": "0.22.0",
+    "compileSdk": 34,
+    "minSdk": 26,
+    "targetSdk": 34,
+    "ndk": "r27c",
+    "gradle": "8.7",
+    "jdk": 17
+  }
+}

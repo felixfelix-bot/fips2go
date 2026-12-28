@@ -1,0 +1,217 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Turkish translation of values/strings_shop.xml, made by machine.
+     Corrections are welcome: https://github.com/fr34aky/fips2go -->
+<resources>
+
+    <!-- ==== Buy access screen ==== -->
+    <string name="shop_back">Geri</string>
+    <string name="shop_title">Erişim satın al</string>
+    <string name="shop_title_buy_at">Satın al: %1$s</string>
+    <string name="shop_qr_description">Ödenecek şeyin QR kodu</string>
+    <string name="shop_open_in_wallet">Bir cüzdanda aç</string>
+    <string name="shop_copy">Kopyala</string>
+    <string name="shop_packages_about">Çıkışın sattıkları, kendi söylediği şekliyle, mesh ağı üzerinden sorulmuştur. Kabul ettiği bir darphaneden bir Cashu token ile ya da sizin bir cüzdanınızdan Lightning veya bitcoin ile ödenir: bu uygulama para tutmaz. Satın alınanı sağlamak çıkışa kalmıştır; iade yoktur.</string>
+    <string name="shop_packages_about_wallet">Çıkışın sattıkları, kendi söylediği şekliyle, mesh ağı üzerinden sorulmuştur. Kabul ettiği bir darphaneden bir Cashu token ile (bu uygulamanın cüzdanından ya da başka bir cüzdandan yapıştırılarak) veya sizin bir cüzdanınızdan Lightning ya da bitcoin ile ödenir. Satın alınanı sağlamak çıkışa kalmıştır; iade yoktur.</string>
+    <string name="shop_choose_header">Bir paket seçin</string>
+    <string name="shop_terms_line">Bitcoin ile ödenir · iade yok</string>
+    <string name="shop_terms_info">Burada satın alma hakkında</string>
+    <string name="shop_price_short">GB başına %1$s sat</string>
+    <string name="shop_where_price">%1$s · %2$s</string>
+    <plurals name="shop_days">
+        <item quantity="one">%d gün</item>
+        <item quantity="other">%d gün</item>
+    </plurals>
+    <string name="shop_price_pill">%1$s sat</string>
+    <string name="shop_pay_sheet_title">%1$s · %2$s · %3$s sat</string>
+    <string name="shop_pay_with">Ödeme yöntemi</string>
+    <string name="shop_way_lightning_sub">Herhangi bir Lightning cüzdanından</string>
+    <string name="shop_way_wallet">Uygulama cüzdanı</string>
+    <string name="shop_way_wallet_sub">Bu çıkışın kabul ettiği darphanelerde %1$s sat</string>
+    <string name="shop_way_wallet_sub_plain">Bu uygulamanın cüzdanından</string>
+    <string name="shop_way_token">Cashu token</string>
+    <string name="shop_way_token_sub">Cüzdanınızdan bir tane yapıştırın</string>
+    <string name="shop_way_onchain_sub">Daha yavaş: bir onay bekler</string>
+    <string name="shop_left">%1$s kaldı</string>
+    <string name="shop_package_line">%1$s paketi · %2$s</string>
+    <string name="shop_package_line_until">%1$s paketi · %2$s · %3$s tarihine kadar</string>
+    <string name="shop_meter_short">%1$s itibarıyla kullanılan: %2$s (çıkış) · %3$s (bu telefon)</string>
+    <string name="shop_meter_short_shared">%1$s itibarıyla kullanılan: %2$s (çıkış, tüm üyeler) · %3$s (bu telefon)</string>
+    <string name="shop_your_package_header">Paketiniz</string>
+    <string name="shop_use_on_this_phone">Bu telefonda kullan</string>
+    <string name="shop_take_phone_out">Bu telefonu çıkar</string>
+    <string name="shop_show_key">Anahtarını göster</string>
+
+    <!-- ==== The exit and this phone's package ==== -->
+    <string name="shop_connect_first">Önce mesh ağına bağlanın: çıkışa onun üzerinden sorulur.</string>
+    <string name="shop_asking_exit">Çıkışa soruluyor…</string>
+    <string name="shop_exit_not_asked">Çıkışa sorulamadı: %1$s</string>
+
+    <string name="shop_phone_in_package">Bu telefon %1$s paketinde: %2$s, %3$s kaldı</string>
+    <string name="shop_phone_in_package_until">Bu telefon %1$s paketinde: %2$s, %3$s kaldı, %4$s tarihine kadar</string>
+    <string name="shop_phone_ipv6_only">%1$s. Yalnızca IPv6 üzerinden taşınıyor: bu telefonun iç adresi başka bir istemcide</string>
+    <string name="shop_sells_nothing_now">Şu anda hiç paket satmıyor (darphanesine şu an ulaşılamıyor olabilir).</string>
+    <string name="shop_sells_nothing">Hiç paket satmıyor.</string>
+    <string name="shop_pay_lightning">Lightning</string>
+    <string name="shop_pay_onchain">Zincir üstü</string>
+
+    <!-- ==== Paying as you go, through a payment channel ==== -->
+    <string name="shop_channel_asking">Kullandıkça öde: çıkışa soruluyor…</string>
+    <string name="shop_channel_error">Kullandıkça öde: %1$s</string>
+    <string name="shop_channel_none">Kullandıkça öde: bu çıkış şu anda ödeme kanalı kabul etmiyor.</string>
+    <string name="shop_channel_offer">Kullandıkça öde: bu uygulamanın cüzdanından en fazla %1$d sat tutarını, bu çıkışa açılan bir kanalda %2$d ile %3$d saat arası bir süre için kilitleyin. Kanal, baytların bedelini kullanıldıkça ve biraz önceden öder; ödemediği kısım kanal kapatıldığında cüzdana geri döner, süresi dolduğunda ise çıkış ne yaparsa yapsın bu kısmın tamamı geri döner.</string>
+    <string name="shop_channel_open_action">Kanal aç</string>
+    <string name="shop_channel_state_open">%1$s darphanesinde bir kanal: açık. %2$s tarihinde sona erer.</string>
+    <string name="shop_channel_state_locked">%1$s darphanesinde bir kanal: darphanede kilitli, henüz çıkış tarafından alınmadı. %2$s tarihinde sona erer.</string>
+    <string name="shop_channel_state_locking">%1$s darphanesinde bir kanal: darphanede kilitleniyor. %2$s tarihinde sona erer.</string>
+    <string name="shop_channel_paid_bought">Ödenen: %1$d / %2$d sat; bununla %3$s alındı.</string>
+    <string name="shop_channel_package_left">%1$s paketi: %2$s kaldı (%3$s).</string>
+    <string name="shop_channel_paid">Ödenen: %1$d / %2$d sat.</string>
+    <string name="shop_channel_not_heard">Çıkıştan yanıt alınamadı: %1$s</string>
+    <string name="shop_channel_keeping">Kullanıldıkça ödeniyor: uygulama çalışırken yarım dakikada bir bakılıyor.</string>
+    <string name="shop_channel_pay_more">Daha fazla öde</string>
+    <string name="shop_channel_keep_stop">Kullanıldıkça ödemeyi durdur</string>
+    <string name="shop_channel_keep_start">Kullanıldıkça öde</string>
+    <string name="shop_channel_go_on">Devam et</string>
+    <string name="shop_close">Kapat</string>
+    <string name="shop_hint_sat">sat</string>
+    <string name="shop_channel_open_message">Cüzdandan bu kanalda ne kadar kilitleneceği, en fazla %1$d sat. Darphanenin kanalı kilitleme ve sonlandırma ücretleri bu tutardan düşülür.</string>
+    <string name="shop_open">Aç</string>
+    <string name="shop_cancel">İptal</string>
+    <string name="shop_making_token">Bu uygulamanın cüzdanında token oluşturuluyor…</string>
+    <string name="shop_making_token_offline">İnternet yok: bu uygulamanın cüzdanındaki paralarla ödeniyor; para üstü geri gelecek…</string>
+    <string name="shop_wallet_no_internet">Bu telefonun interneti yok ve cüzdanın darphanesine ulaşılamıyor.</string>
+    <string name="shop_change_came">%1$d sat para üstü olarak cüzdana geri döndü.</string>
+    <string name="shop_change_to_come">Para üstü henüz gelmedi: telefon yeniden internete bağlandığında cüzdan onu darphaneden isteyecek.</string>
+    <string name="shop_channel_locking_offering">Darphanede kilitleniyor ve çıkışa sunuluyor…</string>
+    <string name="shop_token_back">%1$s Token cüzdana geri döndü.</string>
+    <string name="shop_channel_opened">Kanal açık: artık baytlar için ödeme yapabilir.</string>
+    <string name="shop_channel_pay_title">Kanal üzerinden daha fazla öde</string>
+    <string name="shop_channel_pay_message">Kanalın ödeyebileceği %1$d sat kaldı. Ödenen tutarla çıkışın fiyatından bayt satın alınır.</string>
+    <string name="shop_pay">Öde</string>
+    <string name="shop_channel_paid_more">%1$d sat daha ödendi.</string>
+    <string name="shop_channel_close_title">Kanal kapatılsın mı?</string>
+    <string name="shop_channel_close_message">Çıkış, ödenmiş olanı darphanede tahsil eder; ödenmemiş olan cüzdana geri döner. Sonrasında yeni bir kanal açılabilir.</string>
+    <string name="shop_channel_closing">Çıkıştan kanalı kapatması isteniyor…</string>
+    <string name="shop_channel_over">Kanal sona erdi: %1$d sat geri geldi.</string>
+    <string name="shop_channel_over_bringing">Kanal sona erdi: %1$d sat geri geldi. Cüzdana aktarılıyor…</string>
+    <string name="shop_channel_aside_title">Kanal bir kenara bırakılsın mı?</string>
+    <string name="shop_channel_aside_message">Sonlandırılamadı: %1$s\n\nBir kenara bırakılınca durumu artık hiç sorulmaz ve yeni bir kanal açılabilir. Anahtarı ve kilitlediği tutar, harcanmamış ne kaldıysa onunla birlikte bu telefonda saklanmaya devam eder; kendiliğinden cüzdana geri getirilmez.</string>
+    <string name="shop_channel_aside_confirm">Kenara bırak</string>
+    <string name="shop_channel_aside_done">Kanal bir kenara bırakıldı.</string>
+    <string name="shop_leave_it">Olduğu gibi bırak</string>
+    <string name="shop_channel_home">Bir kanaldan %1$d sat cüzdana geri döndü.</string>
+    <string name="shop_channel_home_failed">Bir kanaldan geri gelen tutar cüzdana aktarılamadı: %1$s</string>
+
+    <!-- ==== Buying a package ==== -->
+    <string name="shop_add_title">Paketinize eklensin mi?</string>
+    <string name="shop_add_message">Satın alınan baytlar, anahtarı bu telefonda tutulan pakete eklenebilir ya da ayrı, yeni bir paket oluşturabilir.</string>
+    <string name="shop_add_to_it">Ona ekle</string>
+    <string name="shop_add_new">Yeni paket</string>
+    <string name="shop_token_title">Cashu token ile öde</string>
+    <string name="shop_token_message">Cüzdanınızdan, çıkışın kabul ettiği bir darphaneye ait ve paketin fiyatı değerinde bir token yapıştırın. Aynı token yeniden kullanılırsa aynı satın alım sayılır.</string>
+    <string name="shop_paying_token">Token ile ödeniyor…</string>
+    <string name="shop_paid">Ödendi: %1$d sat ulaştı.</string>
+    <string name="shop_paid_fee">Ödendi: darphanenin %2$d sat ücretinden sonra %1$d sat ulaştı.</string>
+    <string name="shop_paid_again">Ödendi: %1$d sat ulaştı (bu token bunu daha önce satın almıştı).</string>
+    <string name="shop_paid_fee_again">Ödendi: darphanenin %2$d sat ücretinden sonra %1$d sat ulaştı (bu token bunu daha önce satın almıştı).</string>
+    <string name="shop_wallet_paid">Bu uygulamanın cüzdanından ödendi: %1$d sat ulaştı.</string>
+    <string name="shop_wallet_paid_fee">Bu uygulamanın cüzdanından ödendi: darphanenin %2$d sat ücretinden sonra %1$d sat ulaştı.</string>
+    <string name="shop_wallet_paid_again">Bu uygulamanın cüzdanından ödendi: %1$d sat ulaştı (bu token bunu daha önce satın almıştı).</string>
+    <string name="shop_wallet_paid_fee_again">Bu uygulamanın cüzdanından ödendi: darphanenin %2$d sat ücretinden sonra %1$d sat ulaştı (bu token bunu daha önce satın almıştı).</string>
+    <string name="shop_added_to_package">%1$s paketine eklendi.</string>
+    <string name="shop_new_package">Paket: %1$s.</string>
+    <string name="shop_key_not_kept">ANAHTARI SAKLANMADI (%1$s): %2$s — bir yere yazın.</string>
+    <string name="shop_key_kept">Anahtarı bu telefonda saklanıyor.</string>
+    <string name="shop_key_not_had">Anahtarı alınamadı (%1$s).</string>
+    <string name="shop_key_none_kept">Bu telefonda bu paketin hiçbir anahtarı saklanmıyor.</string>
+    <string name="shop_tokens_given">%1$d sat için bildirim token\'ları alındı: bu çıkışla ilgili bir sorunu bildirmek için bu telefonda saklanıyor.</string>
+    <string name="shop_tokens_waiting">Bildirim token\'ları henüz imzalanmadı: bu çıkışın mağazası bir sonraki açıldığında yeniden istenecekler.</string>
+    <string name="shop_tokens_none_exit">Bu çıkış bu satın alma için bildirim token\'ı vermedi: bununla ilgili bir sorun bildirilemez.</string>
+    <string name="shop_tokens_none">Bildirim token\'ı istenmedi (çıkışın bunlar için anahtarlarını taşıyan hiçbir röle yanıt vermedi ya da bu telefonun saati yanlış): bu satın almayla ilgili bir sorun bildirilemez.</string>
+
+    <!-- ==== This app's own wallet ==== -->
+    <string name="shop_wallet_loading">Bu uygulamanın cüzdanı…</string>
+    <string name="shop_wallet_open">Cüzdanı aç</string>
+    <string name="shop_wallet_none">Bu uygulamanın cüzdanı: henüz yok. Cüzdan ekranında oluşturulursa, burada bu çıkışın kabul ettiği bir darphaneden bir token ile ödeme yapar.</string>
+    <string name="shop_wallet_unreadable">Bu uygulamanın cüzdanı okunamadı: %1$s</string>
+    <string name="shop_wallet_holds">Bu uygulamanın cüzdanında %1$d sat var; bunun %2$d sat kadarı bu çıkışın kabul ettiği darphanelerde.</string>
+    <string name="shop_wallet_token_unknown">%2$s paketi için gönderilen %1$d sat tutarındaki token ulaştı mı, bilinmiyor. Aynı token yeniden gönderilirse aynı satın alım sayılır; ya da onu cüzdan ekranında geri alın.</string>
+    <string name="shop_wallet_send_again">Yeniden gönder</string>
+    <string name="shop_wallet_pay_title">Bu uygulamanın cüzdanından ödensin mi?</string>
+    <string name="shop_wallet_pay_message">%2$s paketi için %1$d sat, bu çıkışın kabul ettiği bir darphaneden token olarak; darphanenin tahsil ücreti de bunun üstüne eklenir. İade yoktur.</string>
+    <string name="shop_sending_again">Token yeniden gönderiliyor…</string>
+    <string name="shop_resend_add_message">Token ilk seferde ulaşmadıysa, satın aldığı baytlar anahtarı bu telefonda tutulan pakete eklenebilir ya da ayrı, yeni bir paket oluşturabilir. Ulaştıysa, o zaman ne satın aldıysa onu satın almıştır.</string>
+    <string name="shop_paying_wallet_token">Cüzdandaki token ile ödeniyor…</string>
+    <string name="shop_token_kept">%1$s Token cüzdanda saklanıyor: buradan yeniden gönderin.</string>
+    <string name="shop_refused_not_taken_back">Reddedildi: %1$s. Token geri alınamadı (%2$s): cüzdan ekranına bakın.</string>
+    <string name="shop_refused_taken_back">Reddedildi: %1$s. Token cüzdana geri alındı: %2$d sat.</string>
+
+    <!-- ==== Paying an order: a Lightning invoice or a bitcoin address ==== -->
+    <string name="shop_asking_invoice">Fatura isteniyor…</string>
+    <string name="shop_asking_address">Adres isteniyor…</string>
+    <plurals name="shop_order_title">
+        <item quantity="one">%1$s: %2$s, %3$d gün, %4$d sat</item>
+        <item quantity="other">%1$s: %2$s, %3$d gün, %4$d sat</item>
+    </plurals>
+    <string name="shop_order_onchain">Bu adrese %1$d sat gönderin. Onaylanan tutar, ne kadarı ulaşırsa ulaşsın, bu fiyattan satın alır.</string>
+    <string name="shop_order_onchain_by">Bu adrese %1$d sat gönderin. Saat %2$s geçmeden onaylanan tutar, ne kadarı ulaşırsa ulaşsın, bu fiyattan satın alır.</string>
+    <string name="shop_order_invoice">%1$d sat tutarındaki bu faturayı bir Lightning cüzdanından ödeyin.</string>
+    <string name="shop_order_invoice_by">%1$d sat tutarındaki bu faturayı saat %2$s geçmeden bir Lightning cüzdanından ödeyin.</string>
+    <string name="shop_order_late">Bu telefonun saatine göre süresi zaten doldu: ya bu telefonun ya da çıkışın saati yanlış.</string>
+    <string name="shop_order_waiting">Ödeme bekleniyor…</string>
+    <string name="shop_order_checking">Artık ödenemez. Zamanında ödenen tutar hâlâ aranıyor…</string>
+    <string name="shop_order_expired">Siparişin süresi doldu ve bunun için hiçbir şey ödenmedi.</string>
+    <string name="shop_no_wallet_app">Bu telefondaki hiçbir cüzdan bunu açmıyor: bunun yerine kopyalayın</string>
+    <string name="shop_clip_address">adres</string>
+    <string name="shop_clip_invoice">fatura</string>
+    <string name="shop_copied">Kopyalandı</string>
+
+    <!-- ==== The package whose key this phone keeps ==== -->
+    <string name="shop_package_empty">Pakette kimse yok.</string>
+    <string name="shop_remove">Çıkar</string>
+    <string name="shop_key_title">%1$s paketi</string>
+    <string name="shop_key_message">Anahtarı:\n\n%1$s\n\nOna sahip olan, pakette kimlerin olduğunu görür, üyeleri paketten çıkarır ve pakete ekleme yapar. Kendi başka bir cihazınızı da pakete katmak için anahtarı o cihaza verin.</string>
+    <string name="shop_clip_package_key">paket anahtarı</string>
+    <string name="shop_key_copied">Anahtar kopyalandı</string>
+    <string name="shop_reports_header">Bildirimler</string>
+    <string name="shop_report">Sorun bildir</string>
+    <string name="shop_report_none">Buradaki hiçbir satın alımın bildirim token\'ı yok.</string>
+    <string name="shop_report_waiting">Buradaki bir satın alımın bildirim token\'ları henüz imzalanmadı: bu çıkışın mağazası bir sonraki açıldığında yeniden istenecekler.</string>
+    <string name="shop_report_due">%2$s günü için “%1$s” bildirimi, %3$d sat ile destekli: %4$s itibarıyla gönderilecek.</string>
+    <string name="shop_report_sent">%2$s günü için “%1$s” bildirimi, %3$d sat ile destekli: %4$s tarihinde gönderildi.</string>
+    <string name="shop_report_not_sent">%2$s günü için “%1$s” bildirimi, %3$d sat ile destekli: gönderilmedi, çünkü süresi doldu ya da bir öncekisi bu yapılırken gönderildi. Onu değiştirmek için yeniden bildirin.</string>
+    <string name="report_title">Bu çıkışla ilgili bir sorun bildir</string>
+    <string name="report_about">Bildirim, bu telefonun npub\'ı ile asla değil, kendine ait bir anahtarla herkese açık Nostr rölelerine gider ve buradaki bir satın alımın bildirim token\'larını taşır; böylece okuyanlar bunun için ödeme yapıldığını bilir. 2 ila 26 saat içinde, rastgele seçilen bir zamanda gönderilir. Röleler bu telefonun IP adresini görür.</string>
+    <string name="report_problem_unreachable">Ulaşılamıyor</string>
+    <string name="report_problem_unreachable_about">Ödemeyi aldı ve ona ulaşılamadı.</string>
+    <string name="report_problem_not_served">Hizmet verilmedi</string>
+    <string name="report_problem_not_served_about">Pakette hâlâ veri ve süre varken trafik taşımayı bıraktı.</string>
+    <string name="report_problem_broken">Bozuk</string>
+    <string name="report_problem_broken_about">Ulaşıldı ama içinden hiçbir şey geçmedi ya da adlar yanıtlanmadı.</string>
+    <string name="report_problem_advert_wrong">İlan yanlış</string>
+    <string name="report_problem_advert_wrong_about">Kendisi hakkında söyledikleri doğru değil: ülkesi ya da hızı.</string>
+    <string name="report_day">Olduğu gün (UTC)</string>
+    <string name="report_send">Bildir</string>
+    <string name="report_made">%2$s günü için “%1$s” bildirimi yapıldı, %3$d sat değerinde bildirim token\'larıyla destekli. %4$s itibarıyla herkese açık rölelere gider.</string>
+    <string name="report_replaces">Daha önce yapılan bildirimin yerini alır.</string>
+    <string name="report_not_made">Bildirim yapılmadı: %s</string>
+    <string name="shop_report_named">%s adına.</string>
+    <string name="report_withdraw">Geri çek</string>
+    <string name="report_withdrawn">Geri çekildi: gönderilmeyecek.</string>
+    <string name="report_withdraw_sent">Zaten rölelere gitti: geri çekilemez, yalnızca daha sonraki bir bildirimle değiştirilebilir.</string>
+    <string name="report_not_withdrawn">Geri çekilmedi: %s</string>
+    <string name="report_name">Adınızı ekleyin</string>
+    <string name="report_name_title">Bu bildirime adınız eklensin mi?</string>
+    <string name="report_name_about">Nostr imzalayıcınızdan önce açık anahtarınız, sonra bu bildirime bir ad imzalaması istenir. Bildirimi okuyan herkes anahtarınızın bu çıkıştan satın aldığını, sizi takip edenler de yanında adınızı görür. Gönderildikten sonra geri alınamaz. Asla bu telefonun, çıkışın bildiği fips anahtarı değildir.</string>
+    <string name="report_name_continue">Devam</string>
+    <string name="report_name_rejected">İmzalayıcı imzalamadı: bildirime ad eklenmedi.</string>
+    <string name="report_name_failed">İmzalayıcıya ulaşılamadı: bildirime ad eklenmedi.</string>
+    <string name="report_named_with">Adınız bildirimle birlikte %s itibarıyla rölelere gider.</string>
+    <string name="report_named_alone">Adınız tek başına %s itibarıyla rölelere gider.</string>
+    <string name="report_name_own">Bu, çıkışın bildiği, bu telefonun kendi fips anahtarı: ad, düğümün değil, kendi Nostr anahtarınızındır.</string>
+    <string name="report_name_not_made">Bildirime ad eklenmedi: %s</string>
+    <string name="shop_order_title_term">%1$s: %2$s, %3$s, %4$d sat</string>
+    <string name="shop_paused">Bu çıkış düğümü duraklatıldı: devam edene kadar hiçbir şey satmıyor ve kimseyi taşımıyor. Ondaki bir paket, duraklama süresi kadar geç biter.</string>
+    <string name="shop_channel_paused">Çıkış düğümü duraklatıldı: devam edene kadar önceden hiçbir şey ödenmiyor.</string>
+    <string name="shop_channel_full">Çıkış düğümünde şu anda daha fazlası için yer yok: yer açılana kadar önceden hiçbir şey ödenmiyor.</string>
+</resources>

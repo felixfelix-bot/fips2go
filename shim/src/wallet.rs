@@ -1,7 +1,7 @@
 //! A Cashu wallet in the phone (stage 8 of fips-exit's `docs/paid-exit.md`,
-//! *The phone*). Only with the `wallet` feature, which no release builds
-//! yet; `docs/wallet.md` says what it is, `docs/wallet-trial.md` why this
-//! library.
+//! *The phone*). Only with the `wallet` feature, which releases build from
+//! 0.22.0 on (a default feature); `docs/wallet.md` says what it is,
+//! `docs/wallet-trial.md` why this library.
 //!
 //! The library is the one fips-exit's payment service runs (`cdk`, with its
 //! SQLite store): it does the Cashu, and keeps what it holds in
@@ -29,7 +29,7 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::str::FromStr;
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use cdk::Amount;
 use cdk::amount::SplitTarget;
@@ -37,23 +37,43 @@ use cdk::cdk_database::WalletDatabase;
 use cdk::mint_url::MintUrl;
 use cdk::nuts::nut00::KnownMethod;
 use cdk::nuts::{CurrencyUnit, Id, MintQuoteState, PaymentMethod, State as ProofState, Token};
-use cdk::wallet::types::{OperationData, ProofInfo, SendSagaState, WalletSagaState};
-use cdk::wallet::{ReceiveOptions, SendOptions, Wallet};
+use cdk::wallet::types::{OperationData, ProofInfo, SendSagaState, WalletSaga, WalletSagaState};
+use cdk::wallet::{ReceiveOptions, Wallet};
 use cdk_sqlite::WalletSqliteDatabase;
+use fips_exit_coins::{Done, Looked};
 use serde_json::{Value, json};
 
+/// Paying an exit with no internet: a token worth more, and its change.
+#[path = "wallet_change.rs"]
+mod change;
+
 /// The most this wallet holds, in sat.
-pub const CAP_SAT: u64 = 20_000;
+pub const CAP_SAT: u64 = 100_000;
 /// The longest token read, as an exit reads it.
 const MAX_TOKEN: usize = crate::shop::MAX_TOKEN;
 /// How long anything asked of a mint may take: the library sets no limit
 /// of its own on a request.
 const MINT_TIME: Duration = Duration::from_secs(25);
+/// The same for what is asked beside what the user waits for: what became
+/// of an exchange that was cut off (three requests or four), and which coins
+/// are spent (one for a hundred, which may take [`SPENT_TIME`]).
+const ASIDE_TIME: Duration = if cfg!(test) { Duration::from_secs(2) } else { MINT_TIME };
+const SPENT_TIME: Duration = Duration::from_secs(8);
+/// A mint that did not say it in that time is asked again after this long:
+/// what became of an exchange, and which coins are spent.
+const EXCHANGE_LATER: Duration = Duration::from_secs(60);
+const SPENT_LATER: Duration = Duration::from_secs(15 * 60);
 /// Tokens out at once, at the most: one more is not made till one is
 /// redeemed or taken back.
 const OUT: usize = 64;
 /// How long past its end a top-up is still asked about.
 const DAY: u64 = 24 * 60 * 60;
+/// The wallets (by their directory) and mints of which none of the coins
+/// held is spent, as the mint said since the app started and since the
+/// library last gave something up there ([`Purse::strike_spent`]).
+static LOOKED_OVER: Mutex<Vec<(PathBuf, MintUrl)>> = Mutex::new(Vec::new());
+/// How far that has come where it was given up on: it goes on from there.
+static LOOKED: Mutex<Vec<((PathBuf, MintUrl), Looked)>> = Mutex::new(Vec::new());
 /// One call at a time: the screen's calls run on threads of their own, and
 /// a top-up minted twice at once, or a token taken back while it is sent,
 /// is not what anyone asked for.
@@ -70,6 +90,34 @@ async fn within<T, E: std::fmt::Display>(
         Ok(answer) => answer.map_err(said),
         Err(_) => Err("the mint did not answer in time".into()),
     }
+}
+
+/// Whether `e` is of a mint not heard: no answer at all, as against one
+/// that refuses.
+fn not_heard(e: &cdk::Error) -> bool {
+    matches!(e, cdk::Error::HttpError(None, _) | cdk::Error::Timeout)
+}
+
+/// What is not asked before when, at the mints of a wallet: one that hangs
+/// on it does not make every call wait.
+static LATER: Mutex<Vec<(Later, Instant)>> = Mutex::new(Vec::new());
+type Later = (Duration, (PathBuf, MintUrl));
+
+/// Whether `what` is to be asked now.
+fn is_due(what: &Later) -> bool {
+    let mut later = LATER.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    later.retain(|(_, till)| *till > Instant::now());
+    !later.iter().any(|(put_off, _)| put_off == what)
+}
+
+/// `what` is not asked again before its time.
+fn put_off(what: Later) {
+    let till = Instant::now() + what.0;
+    LATER.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).push((what, till));
+}
+
+fn looked_over() -> std::sync::MutexGuard<'static, Vec<(PathBuf, MintUrl)>> {
+    LOOKED_OVER.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 
 /// Twelve new words: a new wallet.
@@ -117,6 +165,13 @@ fn mint_of(mint: &str) -> Result<MintUrl, String> {
     Ok(url)
 }
 
+/// `mint` as this wallet writes it, one way for all that name one mint: an
+/// error where the wallet takes none of its money (over plain HTTP).
+#[cfg(feature = "sell")]
+pub fn written(mint: &str) -> Result<String, String> {
+    mint_of(mint).map(|url| url.to_string())
+}
+
 /// Proofs of `mint` set aside: their keyset was not listed there.
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 struct Aside {
@@ -135,6 +190,12 @@ pub struct Out {
     pub npub: Option<String>,
     pub package: Option<String>,
     pub at: u64,
+    /// When the exit it is for said it arrived: the purchase paid, or the
+    /// channel locked. With no internet the mint cannot say so, and the
+    /// exit's screen offers no more to send it again; it is struck off once
+    /// the mint is reached and says it was redeemed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub arrived: Option<u64>,
 }
 
 /// What was given out and is not known to be redeemed.
@@ -186,15 +247,30 @@ impl Ledger {
     pub fn get(&self, id: &str) -> Option<Out> {
         self.read().into_iter().find(|o| o.id == id)
     }
+
+    /// The exit's word that `id` arrived, at `now`: kept as the first time.
+    pub fn arrived(&self, id: &str, now: u64) -> Result<(), String> {
+        let mut outs = self.read();
+        let Some(out) = outs.iter_mut().find(|o| o.id == id) else {
+            return Ok(());
+        };
+        if out.arrived.is_some() {
+            return Ok(());
+        }
+        out.arrived = Some(now);
+        self.write(&outs)
+    }
 }
 
 /// The wallet in `dir`, of `words`.
 pub struct Purse {
+    dir: PathBuf,
     db: Arc<WalletSqliteDatabase>,
     seed: [u8; 64],
     ledger: Ledger,
     forgotten_file: PathBuf,
     unlisted_file: PathBuf,
+    behind_file: PathBuf,
 }
 
 impl Purse {
@@ -219,13 +295,23 @@ impl Purse {
         let db = WalletSqliteDatabase::new(&dir.join("wallet.sqlite"))
             .await
             .map_err(said)?;
-        Ok(Purse {
+        // Coins held while a channel's were picked, where the app stopped
+        // before they were let go.
+        db.release_proofs(&change::HELD.parse().map_err(said)?).await.map_err(said)?;
+        let purse = Purse {
+            dir: dir.to_path_buf(),
             db: Arc::new(db),
             seed,
             ledger: Ledger::at(dir),
             forgotten_file: dir.join("wallet-forgotten.json"),
             unlisted_file: dir.join("wallet-unlisted.json"),
-        })
+            behind_file: dir.join("wallet-behind.json"),
+        };
+        // And while a token was being made.
+        for mint in purse.mints().await? {
+            fips_exit_coins::let_go(&purse.at(&mint)?).await.map_err(said)?;
+        }
+        Ok(purse)
     }
 
     fn at(&self, mint: &MintUrl) -> Result<Wallet, String> {
@@ -239,19 +325,182 @@ impl Purse {
         .map_err(said)
     }
 
+    /// [`Purse::recover`] at `mint` alone, where the wallet knows it: how
+    /// much came in there then. Not what it held back and holds again, nor
+    /// less for what was struck off. An error where the mint is not heard,
+    /// or a token the wallet was taking in is still not known to have come.
+    async fn finish(&self, mint: &str) -> Result<Value, String> {
+        let mint = mint_of(mint)?;
+        if !self.mints().await?.contains(&mint) {
+            return Ok(json!({ "sat": 0 }));
+        }
+        let wallet = self.at(&mint)?;
+        let holds = async || {
+            let held = wallet.total_balance().await.map_err(said)?.to_u64();
+            Ok::<_, String>(held.saturating_add(wallet.total_reserved_balance().await.map_err(said)?.to_u64()))
+        };
+        let (before, mut done) = (holds().await?, Done::default());
+        let heard = self.recover_heard(&wallet, &mut done).await.map_err(|(why, _)| why)?;
+        let left = self.db.get_incomplete_sagas().await.map_err(said)?;
+        let receiving = |saga: &WalletSaga| saga.mint_url == mint && matches!(saga.state, WalletSagaState::Receive(_));
+        if !heard || left.iter().any(receiving) {
+            return Err("the mint did not say what became of a token taken in before".into());
+        }
+        let after = holds().await?.saturating_add(done.fee).saturating_add(done.struck);
+        Ok(json!({ "sat": after.saturating_sub(before) }))
+    }
+
     /// Finish, or undo, what was cut off at `wallet`'s mint: a request given
     /// up on after [`MINT_TIME`] is, to the library, a crash, and this is its
     /// way back from one. Before anything else is done there.
     async fn recover(&self, wallet: &Wallet) -> Result<(), String> {
-        within(wallet.recover_incomplete_sagas())
-            .await
-            .map_err(|e| format!("{e} (finishing what was cut off there)"))?;
-        // Not in the way of what is asked: a mint slow to list its keysets
-        // leaves what is held as it is, this time.
-        if let Err(why) = self.set_aside_unlisted(wallet).await {
+        self.recover_heard(wallet, &mut Done::default()).await.map(|_| ()).map_err(|(why, _)| why)
+    }
+
+    /// The same, and whether the mint answered when asked for its keysets:
+    /// `false` only where it gave no answer at all. What was cut off failing
+    /// to be finished is an error, with whether that was for no answer.
+    /// Coins it was exchanging and did not say the end of stay held back
+    /// ([`fips_exit_coins::held_back`]): the others are spent meanwhile. What
+    /// the exchanges took, and what was struck off, comes to `done`.
+    async fn recover_heard(&self, wallet: &Wallet, done: &mut Done) -> Result<bool, (String, bool)> {
+        // One that hangs on that is left with what it holds back, for now.
+        let exchanges = (EXCHANGE_LATER, self.looked_at(wallet));
+        if is_due(&exchanges) {
+            let finish = fips_exit_coins::finish(wallet, &self.seed, done);
+            let asked = Instant::now();
+            let finished = tokio::time::timeout(ASIDE_TIME, finish).await.unwrap_or(Ok(false));
+            // Also where another one failed after it.
+            self.note_behind(wallet, done);
+            let all = finished.map_err(|e| (format!("{e} (finishing an exchange)"), not_heard(&e)))?;
+            if !all && asked.elapsed() >= SPENT_TIME.min(ASIDE_TIME) {
+                put_off(exchanges);
+            }
+        }
+        let finished = async {
+            // What it gives up is held again: spent coins with it, perhaps,
+            // also where it does not come to its end.
+            if fips_exit_coins::may_give_back(wallet).await? {
+                looked_over().retain(|over| *over != self.looked_at(wallet));
+                self.looked(wallet);
+            }
+            fips_exit_coins::recover(wallet).await
+        };
+        match tokio::time::timeout(MINT_TIME, finished).await {
+            Ok(Ok(_)) => {}
+            Ok(Err(e)) => return Err((format!("{e} (finishing what was cut off there)"), not_heard(&e))),
+            Err(_) => {
+                return Err(("the mint did not answer in time (finishing what was cut off there)".into(), true));
+            }
+        }
+        let listed = match self.listed(wallet).await {
+            Ok(listed) => listed,
+            Err((why, unheard)) => {
+                tracing::warn!("proofs of keysets {} does not list not looked for: {why}", wallet.mint_url);
+                return Ok(!unheard);
+            }
+        };
+        self.strike_spent(wallet, done).await;
+        // Change of a token paid with no internet, whose answer did not come:
+        // the mint gives its signatures again.
+        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
+        if let Err(why) = self.change_found(wallet, now).await {
+            tracing::warn!("change to come at {} not looked for: {why}", wallet.mint_url);
+        }
+        // Not in the way of what is asked: what is held stays as it is, this
+        // time.
+        if let Err(why) = self.set_aside_unlisted(wallet, &listed).await {
             tracing::warn!("proofs of keysets {} does not list not looked for: {why}", wallet.mint_url);
         }
-        Ok(())
+        Ok(true)
+    }
+
+    /// The mints at which the wallet knows less than its words were used for
+    /// (on another phone, or before), as an exchange there showed. It says so
+    /// until the rest is found ([`Purse::restore`]), which it does not do by
+    /// itself: that takes long, and is not for a payment to wait for.
+    fn behind(&self) -> Vec<String> {
+        let kept = std::fs::read(&self.behind_file).unwrap_or_default();
+        serde_json::from_slice(&kept).unwrap_or_default()
+    }
+
+    /// Write down that `wallet` is that, where `done` says so: the exchange
+    /// that showed it is over, and nothing says it again.
+    fn note_behind(&self, wallet: &Wallet, done: &Done) {
+        if done.behind {
+            self.set_behind(wallet, true);
+        }
+    }
+
+    fn set_behind(&self, wallet: &Wallet, is: bool) {
+        let (mut behind, mint) = (self.behind(), wallet.mint_url.to_string());
+        if behind.contains(&mint) == is {
+            return;
+        }
+        match is {
+            true => behind.push(mint),
+            false => behind.retain(|behind| *behind != mint),
+        }
+        let kept = serde_json::to_vec(&behind).map_err(said);
+        if let Err(e) = kept.and_then(|kept| write_file(&self.behind_file, &kept)) {
+            tracing::warn!("{} is not written: {e}", self.behind_file.display());
+        }
+    }
+
+    /// Strike off the coins `wallet` counts as its own that its mint calls
+    /// spent, where it did not say so since the app started, or since the
+    /// library last gave something up: an earlier version left such behind,
+    /// where it had coins exchanged inside a token ([`fips_exit_coins`]), and
+    /// a token with one in it is refused whole. Where the mint does not say,
+    /// that is in the way of nothing, and it is asked again later.
+    async fn strike_spent(&self, wallet: &Wallet, done: &mut Done) {
+        let this = self.looked_at(wallet);
+        let spent = (SPENT_LATER, this.clone());
+        if looked_over().contains(&this) || !is_due(&spent) {
+            return;
+        }
+        let mut looked = self.looked(wallet);
+        let strike = fips_exit_coins::strike_spent(wallet, SPENT_TIME, &mut looked);
+        let all = tokio::time::timeout(ASIDE_TIME, strike).await.unwrap_or(Err(cdk::Error::Timeout));
+        let sat = std::mem::take(&mut looked.struck);
+        if sat > 0 {
+            tracing::warn!("{sat} sat counted as held at {} are spent, and struck off", wallet.mint_url);
+        }
+        done.struck = done.struck.saturating_add(sat);
+        match all {
+            Ok(()) => looked_over().push(this),
+            Err(e) => {
+                tracing::warn!("{} does not say which coins are spent: {e}", wallet.mint_url);
+                LOOKED.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).push((this, looked));
+                put_off(spent);
+            }
+        }
+    }
+
+    /// What is kept of `wallet` in [`LOOKED`], and is there no more.
+    fn looked(&self, wallet: &Wallet) -> Looked {
+        let this = self.looked_at(wallet);
+        let mut all = LOOKED.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        let at = all.iter().position(|(of, _)| *of == this);
+        at.map(|at| all.swap_remove(at).1).unwrap_or_default()
+    }
+
+    /// `wallet`'s name in [`LOOKED_OVER`] and [`LATER`].
+    fn looked_at(&self, wallet: &Wallet) -> (PathBuf, MintUrl) {
+        (self.dir.clone(), wallet.mint_url.clone())
+    }
+
+    /// The keysets `wallet`'s mint lists, asked of the mint itself: the
+    /// library's own list keeps every keyset it ever learnt, listed by the
+    /// mint now or not. Where it is not had, whether the mint gave no answer.
+    async fn listed(&self, wallet: &Wallet) -> Result<Vec<Id>, (String, bool)> {
+        use cdk::wallet::MintConnector;
+        let client = cdk::wallet::HttpClient::new(wallet.mint_url.clone(), None);
+        match tokio::time::timeout(MINT_TIME, client.get_mint_keysets()).await {
+            Ok(Ok(listed)) => Ok(listed.keysets.iter().map(|keyset| keyset.id).collect()),
+            Ok(Err(e)) => Err((format!("{e} (asked for its keysets)"), not_heard(&e))),
+            Err(_) => Err(("the mint did not answer in time (asked for its keysets)".into(), true)),
+        }
     }
 
     /// Proofs of a keyset the mint does not list are no use there: a token
@@ -261,18 +510,7 @@ impl Purse {
     /// wallet spends, into `wallet-unlisted.json`, not thrown away; and put
     /// back once the mint lists their keyset again. What is set aside now,
     /// in sat.
-    async fn set_aside_unlisted(&self, wallet: &Wallet) -> Result<u64, String> {
-        // Asked of the mint itself: the library's own list keeps every
-        // keyset it ever learnt, listed by the mint now or not.
-        use cdk::wallet::MintConnector;
-        let client = cdk::wallet::HttpClient::new(wallet.mint_url.clone(), None);
-        let listed: Vec<Id> = within(client.get_mint_keysets())
-            .await
-            .map_err(|e| format!("{e} (asked for its keysets)"))?
-            .keysets
-            .iter()
-            .map(|keyset| keyset.id)
-            .collect();
+    async fn set_aside_unlisted(&self, wallet: &Wallet, listed: &[Id]) -> Result<u64, String> {
         if listed.is_empty() {
             return Ok(0);
         }
@@ -321,10 +559,13 @@ impl Purse {
             return Ok(0);
         }
         let sat = unlisted.iter().map(|info| info.proof.amount.to_u64()).sum();
-        aside.push(Aside {
-            mint: mint.clone(),
-            proofs: unlisted.iter().map(|info| info.proof.clone()).collect(),
-        });
+        // Some may be there already: a restore finds them again.
+        let there: Vec<_> = aside.iter().flat_map(|entry| entry.proofs.iter().map(|proof| proof.secret.clone())).collect();
+        let proofs: Vec<_> =
+            unlisted.iter().map(|info| info.proof.clone()).filter(|proof| !there.contains(&proof.secret)).collect();
+        if !proofs.is_empty() {
+            aside.push(Aside { mint: mint.clone(), proofs });
+        }
         // Written down first: the store forgets them only then.
         self.write_aside(&aside)?;
         let ys = unlisted.iter().map(|info| info.y).collect();
@@ -404,16 +645,17 @@ impl Purse {
         Ok(held)
     }
 
-    /// What is this wallet's, or may be again: what it holds, the tokens it
-    /// gave out that may come back, and the top-ups asked for that may yet be
-    /// paid.
+    /// What is this wallet's, or may be again: what it holds, and holds back
+    /// while a mint exchanges it, the tokens it gave out that may come back,
+    /// and the top-ups asked for that may yet be paid.
     async fn committed(&self) -> Result<u64, String> {
         let mut sum: u64 = self.held().await?.values().sum();
         sum = sum.saturating_add(self.ledger.read().iter().map(|o| o.sat).sum());
         let forgotten = self.forgotten();
         for mint in self.mints().await? {
-            for quote in self
-                .at(&mint)?
+            let wallet = self.at(&mint)?;
+            sum = sum.saturating_add(fips_exit_coins::held_back(&wallet).await.map_err(said)?);
+            for quote in wallet
                 .get_active_mint_quotes()
                 .await
                 .map_err(said)?
@@ -489,7 +731,9 @@ impl Purse {
 
     /// What it holds, and what it gave out that is not known to be redeemed;
     /// and of it, what is at `these` mints. Each mint is asked first to finish
-    /// what was cut off and to mint what was paid; one not heard is named.
+    /// what was cut off and to mint what was paid; one not heard is named, or
+    /// that did not say what became of coins it was exchanging: those are in
+    /// none of the sums.
     pub async fn balance(&self, these: &[String], now: u64) -> Result<Value, String> {
         let mut unheard = vec![];
         let mut minted = 0;
@@ -500,8 +744,21 @@ impl Purse {
                 self.mint_paid(&wallet, now).await
             };
             match caught.await {
-                Ok(sat) => minted += sat,
+                Ok(sat) => {
+                    minted += sat;
+                    if fips_exit_coins::held_back(&wallet).await.map_err(said)? > 0 {
+                        unheard.push(mint.to_string());
+                    }
+                }
                 Err(_) => unheard.push(mint.to_string()),
+            }
+        }
+        // What the library has nothing of any more was redeemed (a mint
+        // reached just now said so, finishing what was cut off), or taken
+        // back: it is out no more, as asking about it would say.
+        for out in self.ledger.read() {
+            if matches!(self.kept(&out.id).await, Ok(Kept::Gone)) {
+                self.ledger.strike(&out.id)?;
             }
         }
         let held = self.held().await?;
@@ -528,6 +785,7 @@ impl Purse {
             "out": self.ledger.read(),
             "minted": minted,
             "unheard": unheard,
+            "behind": self.behind(),
             "unlisted": self.unlisted(),
         }))
     }
@@ -592,6 +850,34 @@ impl Purse {
         package: Option<&str>,
         now: u64,
     ) -> Result<Value, String> {
+        self.send_heard(mints, sat, npub, package, now).await.map_err(|(why, _)| why)
+    }
+
+    /// The same, and where no token was made, whether that was for the mint
+    /// not heard: where it may be paid with change, with no mint
+    /// ([`Purse::send_offline`]).
+    async fn send_heard(
+        &self,
+        mints: &[String],
+        sat: u64,
+        npub: Option<&str>,
+        package: Option<&str>,
+        now: u64,
+    ) -> Result<Value, (String, bool)> {
+        let mut unheard = false;
+        let done = self.send_at(mints, sat, npub, package, now, &mut unheard).await;
+        done.map_err(|why| (why, unheard))
+    }
+
+    async fn send_at(
+        &self,
+        mints: &[String],
+        sat: u64,
+        npub: Option<&str>,
+        package: Option<&str>,
+        now: u64,
+        unheard: &mut bool,
+    ) -> Result<Value, String> {
         if sat == 0 {
             return Err("how much?".into());
         }
@@ -606,19 +892,51 @@ impl Purse {
         let mut why = format!("this wallet has no {sat} sat at a mint asked for");
         for mint in mints {
             let Ok(url) = mint_of(mint) else { continue };
-            if held.get(&url.to_string()).is_none_or(|has| *has < sat) {
+            let wallet = self.at(&url)?;
+            // What an exchange holds back may be there again once the mint
+            // is asked.
+            let back = fips_exit_coins::held_back(&wallet).await.map_err(said)?;
+            if held.get(&url.to_string()).is_none_or(|has| has.saturating_add(back) < sat) {
                 continue;
             }
-            let wallet = self.at(&url)?;
-            self.recover(&wallet).await?;
-            let options = SendOptions {
-                include_fee: true,
-                ..SendOptions::default()
-            };
-            let prepared = match within(wallet.prepare_send(Amount::from(sat), options)).await {
-                Ok(prepared) => prepared,
-                Err(e) => {
+            // What was cut off there is finished first, at the mint: where it
+            // does not answer, nothing more is asked of it, and no coins are
+            // set aside for a swap it is not heard on.
+            match self.recover_heard(&wallet, &mut Done::default()).await {
+                Ok(true) => {}
+                Ok(false) => {
+                    *unheard = true;
+                    why = format!("{url} does not answer");
+                    continue;
+                }
+                Err((e, true)) => {
+                    *unheard = true;
                     why = e;
+                    continue;
+                }
+                Err((e, false)) => return Err(e),
+            }
+            let mut done = Done::default();
+            let token = fips_exit_coins::token(&wallet, &self.seed, sat, &mut done);
+            let made = tokio::time::timeout(MINT_TIME, token).await;
+            self.note_behind(&wallet, &done);
+            let prepared = match made {
+                Ok(Ok(prepared)) => prepared,
+                Ok(Err(e)) => {
+                    *unheard |= not_heard(&e);
+                    // Said where it is asked to pay: it fails again there.
+                    why = match done.behind {
+                        true => format!(
+                            "this wallet may have more at {url} than it knows of, and cannot pay there before: \
+                             open the wallet, and use Restore at a mint ({e})"
+                        ),
+                        false => said(e),
+                    };
+                    continue;
+                }
+                Err(_) => {
+                    *unheard = true;
+                    why = "the mint did not answer in time".into();
                     continue;
                 }
             };
@@ -630,6 +948,7 @@ impl Purse {
                 npub: npub.map(str::to_string),
                 package: package.map(str::to_string),
                 at: now,
+                arrived: None,
             };
             if let Err(e) = self.ledger.add(out) {
                 let _ = prepared.cancel().await;
@@ -637,12 +956,19 @@ impl Purse {
                     "what is given out could not be written down, so nothing is: {e}"
                 ));
             }
-            let token = match within(prepared.confirm(None)).await {
-                Ok(token) => token.to_string(),
+            let token = match tokio::time::timeout(MINT_TIME, prepared.confirm(None)).await {
+                Ok(Ok(token)) => token.to_string(),
                 // Cut off: the library finishes or undoes it when this mint
                 // is next asked ([`Purse::recover`]); it stays written down
                 // till then.
-                Err(e) => return Err(format!("the token was not made: {e}")),
+                Ok(Err(e)) => {
+                    *unheard |= not_heard(&e);
+                    return Err(format!("the token was not made: {e}"));
+                }
+                Err(_) => {
+                    *unheard = true;
+                    return Err("the token was not made: the mint did not answer in time".into());
+                }
             };
             return Ok(json!({ "id": id, "mint": url.to_string(), "sat": sat, "token": token }));
         }
@@ -689,7 +1015,12 @@ impl Purse {
     }
 
     /// Ask the mint whether token `id` was redeemed: if so, it is struck off.
-    pub async fn settled(&self, id: &str) -> Result<Value, String> {
+    /// `arrived`: the exit it was for said it arrived, which is written down
+    /// first, as it holds where the mint cannot be asked.
+    pub async fn settled(&self, id: &str, arrived: bool, now: u64) -> Result<Value, String> {
+        if arrived {
+            self.ledger.arrived(id, now)?;
+        }
         let (_, wallet) = self.out_at(id).await?;
         let state = match self.kept(id).await? {
             // The library has nothing of it any more: it was redeemed, and
@@ -734,6 +1065,8 @@ impl Purse {
         // back, or not, when the mint is next asked.
         let back = within(wallet.revoke_send(name)).await?.to_u64();
         self.ledger.strike(id)?;
+        // Nobody swapped it: no change is to come of it.
+        self.change_not_to_come(id)?;
         Ok(json!({ "sat": back }))
     }
 
@@ -754,29 +1087,77 @@ impl Purse {
         if !home {
             self.under_cap(sat).await?;
         }
+        // The mint is the token's word, and anyone can paste a token: every
+        // balance asks each of the wallet's mints, under the one lock, for up
+        // to MINT_TIME. One a token was taken at is the wallet's from then
+        // on, and so is one where it may have been: a swap the mint did not
+        // answer is finished there, at the next balance, as anything cut off
+        // is. Any other that a receive fails at, the wallet did not have
+        // before, is taken out again. It is written down before the receive,
+        // not after: a token taken is then never left at a mint the wallet
+        // does not ask, whatever fails next.
+        let known = self.mints().await?.contains(&mint);
+        if !known {
+            self.db.add_mint(mint.clone(), None).await.map_err(said)?;
+        }
         // Nothing cut off before is in the way of receiving: what was is
         // finished when something is next spent there.
-        let wallet = self.meet(&mint).await?;
-        let got = within(wallet.receive(token, ReceiveOptions::default()))
-            .await?
-            .to_u64();
-        Ok(json!({ "sat": got, "mint": mint.to_string() }))
+        let wallet = self.at(&mint)?;
+        match within(wallet.receive(token, ReceiveOptions::default())).await {
+            Ok(got) => Ok(json!({ "sat": got.to_u64(), "mint": mint.to_string() })),
+            Err(why) => {
+                let keep = known || home || self.anything_at(&mint).await.unwrap_or(true);
+                if !keep && let Err(e) = self.db.remove_mint(mint.clone()).await {
+                    tracing::warn!("{mint} not taken off the wallet's mints: {e}");
+                }
+                Err(why)
+            }
+        }
+    }
+
+    /// Whether the store has anything at `mint` that is, or may yet be, this
+    /// wallet's: proofs in any state, an operation not finished, a top-up.
+    async fn anything_at(&self, mint: &MintUrl) -> Result<bool, String> {
+        let proofs = self
+            .db
+            .get_proofs(Some(mint.clone()), None, None, None)
+            .await
+            .map_err(said)?;
+        let sagas = self.db.get_incomplete_sagas().await.map_err(said)?;
+        let quotes = self.db.get_mint_quotes().await.map_err(said)?;
+        Ok(!proofs.is_empty()
+            || sagas.iter().any(|saga| &saga.mint_url == mint)
+            || quotes.iter().any(|quote| &quote.mint_url == mint))
     }
 
     /// Find again, from the words, what this wallet has at `mint` (NUT-09):
-    /// after the words were entered on a new phone.
+    /// after the words were entered on a new phone. The wallet says that
+    /// there may be more ([`Purse::behind`]) till that is done, also where
+    /// it is stopped.
     pub async fn restore(&self, mint: &str) -> Result<Value, String> {
         let mint = mint_of(mint)?;
         let wallet = self.meet(&mint).await?;
         self.recover(&wallet).await?;
-        let found = tokio::time::timeout(MINT_TIME * 8, wallet.restore())
-            .await
-            .map_err(|_| "the mint did not answer in time".to_string())?
-            .map_err(said)?;
+        let was_behind = self.behind().contains(&wallet.mint_url.to_string());
+        self.set_behind(&wallet, true);
+        // Where a library's restore put coins too far on is not looked: only
+        // builds that were no release did that here.
+        let sums = match fips_exit_coins::restore(&wallet, &self.seed, MINT_TIME * 8).await {
+            Ok((sums, _)) => sums,
+            Err(e) => {
+                // A mint that cannot do that has no more to give.
+                let cannot = matches!(e, cdk::Error::HttpError(Some(404 | 405 | 501), _));
+                self.set_behind(&wallet, was_behind || !cannot);
+                return Err(said(e));
+            }
+        };
+        // What the mint is still at work on may be the wallet's again: then
+        // it is to be asked once more.
+        self.set_behind(&wallet, sums.pending.to_u64() > 0);
         Ok(json!({
-            "unspent": found.unspent.to_u64(),
-            "spent": found.spent.to_u64(),
-            "pending": found.pending.to_u64(),
+            "unspent": sums.unspent.to_u64(),
+            "spent": sums.spent.to_u64(),
+            "pending": sums.pending.to_u64(),
         }))
     }
 }
@@ -814,6 +1195,7 @@ fn set_aside(dir: &Path, into: &str) -> Result<(), String> {
         "wallet-out.json",
         "wallet-forgotten.json",
         "wallet-unlisted.json",
+        "wallet-behind.json",
     ] {
         let from = dir.join(file);
         if from.exists() {
@@ -875,22 +1257,55 @@ pub fn act(dir: &Path, words: &str, action: &str, params: &Value, now: u64) -> V
                 let mints = list("mints");
                 let npub = params["npub"].as_str();
                 let package = params["package"].as_str();
-                purse
-                    .send(
+                let sent = purse
+                    .send_heard(
                         &mints,
                         params["sat"].as_u64().unwrap_or(0),
                         npub,
                         package,
                         now,
                     )
-                    .await
+                    .await;
+                match sent {
+                    Ok(sent) => Ok(sent),
+                    // The mint not heard: the app may pay with change instead.
+                    Err((why, true)) => Ok(json!({ "error": why, "unheard": true })),
+                    Err((why, false)) => Err(why),
+                }
             }
             "token" => match purse.token(&s("id")).await? {
-                Some(token) => Ok(json!({ "token": token })),
+                // With the change it asked for, the same as the first time.
+                Some(token) => Ok(match purse.change_asked(&s("id"))? {
+                    Some(change) => json!({ "token": token, "change": change }),
+                    None => json!({ "token": token }),
+                }),
                 None => Err("the wallet has that token no more".into()),
             },
-            "settled" => purse.settled(&s("id")).await,
+            "send_offline" => {
+                let mints = list("mints");
+                purse
+                    .send_offline(
+                        &mints,
+                        params["sat"].as_u64().unwrap_or(0),
+                        &params["keys"],
+                        params["npub"].as_str(),
+                        params["package"].as_str(),
+                        params["for_channel"].as_bool() == Some(true),
+                        now,
+                    )
+                    .await
+            }
+            "change_came" => purse.change_came(&s("id"), &params["change"]).await,
+            "settled" => {
+                purse
+                    .settled(&s("id"), params["arrived"].as_bool() == Some(true), now)
+                    .await
+            }
             "take_back" => purse.take_back(&s("id")).await,
+            // How much more it may hold; no mint is asked.
+            "room" => Ok(json!({ "room": CAP_SAT.saturating_sub(purse.committed().await?) })),
+            // What was cut off at one mint, and what that brought in.
+            "finish" => purse.finish(&s("mint")).await,
             "receive" => purse.receive(&s("token"), params["home"].as_bool() == Some(true)).await,
             "restore" => purse.restore(&s("mint")).await,
             "forget_top_up" => purse.forget_top_up(&s("mint"), &s("quote")).await,
@@ -907,6 +1322,7 @@ fn answer(done: Result<Value, String>) -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use cdk::nuts::ProofsMethods;
 
     /// A directory of a test's own, gone after it.
     struct Scratch(PathBuf);
@@ -979,6 +1395,7 @@ mod tests {
             npub: Some("npub1exit".into()),
             package: Some("small".into()),
             at: 1,
+            arrived: None,
         }
     }
 
@@ -1002,6 +1419,20 @@ mod tests {
         ledger.strike("b").unwrap();
         ledger.strike("nothing").unwrap();
         assert_eq!(ledger.read(), vec![out("a")]);
+        // The exit's word that it arrived: kept as the first time, and
+        // written only where it is said.
+        ledger.arrived("a", 7).unwrap();
+        ledger.arrived("a", 9).unwrap();
+        ledger.arrived("nothing", 9).unwrap();
+        assert_eq!(Ledger::at(dir.path()).get("a").unwrap().arrived, Some(7));
+        let written = std::fs::read_to_string(dir.path().join("wallet-out.json")).unwrap();
+        ledger.add(out("c")).unwrap();
+        assert!(written.contains("\"arrived\":7"));
+        let again = std::fs::read_to_string(dir.path().join("wallet-out.json")).unwrap();
+        assert_eq!(again.matches("arrived").count(), 1, "{again}");
+        // As written before there was such a word.
+        std::fs::write(dir.path().join("wallet-out.json"), r#"[{"id":"x","mint":"https://m","sat":1,"npub":null,"package":null,"at":1}]"#).unwrap();
+        assert_eq!(ledger.get("x").map(|o| o.arrived), Some(None));
     }
 
     #[test]
@@ -1031,6 +1462,553 @@ mod tests {
             seed_name(&seed_of(&one).unwrap()),
             seed_name(&seed_of(&two).unwrap())
         );
+    }
+
+    /// A mint on loopback, as much of one as a receive and a send ask: one
+    /// keyset of keys of its own, what it signed and what is spent, and a
+    /// swap answered with `swap` (200: signed as a mint signs; [`LOST`]: the
+    /// same, and the answer does not arrive; [`LAST`]: that, and nothing is
+    /// answered from then on, until it is told otherwise; any other status
+    /// with a body that is no Cashu error). A restore is answered with 404
+    /// and 500 too.
+    struct LoopbackMint {
+        url: String,
+        id: Id,
+        keys: BTreeMap<Amount, cdk::nuts::SecretKey>,
+        swap: Arc<std::sync::atomic::AtomicU16>,
+        spent: Arc<Mutex<Vec<cdk::nuts::PublicKey>>>,
+        /// How often it hung ([`HANGS`]).
+        hung: Arc<std::sync::atomic::AtomicUsize>,
+    }
+
+    const LOST: u16 = 0;
+    const LAST: u16 = 1;
+    const AWAY: u16 = 2;
+    /// Neither a swap nor which coins are spent is answered, nor refused.
+    const HANGS: u16 = 3;
+
+    impl LoopbackMint {
+        fn new() -> LoopbackMint {
+            use cdk::nuts::{
+                BlindSignature, CheckStateRequest, CheckStateResponse, KeySet, KeySetInfo, Keys, KeysResponse,
+                KeysetResponse, MintInfo, ProofState as StateOf, RestoreRequest,
+                RestoreResponse, SecretKey, SwapRequest, SwapResponse,
+            };
+            use std::io::{BufRead, BufReader, Read};
+            use std::sync::atomic::{AtomicU16, Ordering};
+            fn json<T: serde::Serialize>(v: &T) -> String {
+                serde_json::to_string(v).unwrap()
+            }
+            let keys: BTreeMap<Amount, SecretKey> = (0..8)
+                .map(|i| (Amount::from(1u64 << i), SecretKey::generate()))
+                .collect();
+            let public = Keys::new(keys.iter().map(|(a, k)| (*a, k.public_key())).collect());
+            let id = Id::v1_from_keys(&public);
+            let keyset = KeysResponse {
+                keysets: vec![KeySet {
+                    id,
+                    unit: CurrencyUnit::Sat,
+                    active: Some(true),
+                    keys: public,
+                    input_fee_ppk: 0,
+                    final_expiry: None,
+                }],
+            };
+            let keysets = KeysetResponse {
+                keysets: vec![KeySetInfo {
+                    id,
+                    unit: CurrencyUnit::Sat,
+                    active: true,
+                    input_fee_ppk: 0,
+                    final_expiry: None,
+                }],
+            };
+            let swap = Arc::new(AtomicU16::new(200));
+            let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+            let url = format!("http://127.0.0.1:{}", listener.local_addr().unwrap().port());
+            let (signing, status) = (keys.clone(), swap.clone());
+            let spent = Arc::new(Mutex::new(vec![]));
+            let gone = spent.clone();
+            let hung_on = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+            let hangs = hung_on.clone();
+            std::thread::spawn(move || {
+                let mut signed: Vec<(cdk::nuts::PublicKey, BlindSignature)> = vec![];
+                let mut hung = vec![];
+                for stream in listener.incoming() {
+                    let Ok(mut stream) = stream else { return };
+                    let mut reader = BufReader::new(stream.try_clone().unwrap());
+                    let mut line = String::new();
+                    reader.read_line(&mut line).unwrap();
+                    let path = line.split(' ').nth(1).unwrap_or_default().to_string();
+                    let mut length = 0;
+                    loop {
+                        let mut header = String::new();
+                        reader.read_line(&mut header).unwrap();
+                        if header.trim().is_empty() {
+                            break;
+                        }
+                        if let Some((name, value)) = header.split_once(':')
+                            && name.eq_ignore_ascii_case("content-length")
+                        {
+                            length = value.trim().parse().unwrap();
+                        }
+                    }
+                    let mut body = vec![0; length];
+                    reader.read_exact(&mut body).unwrap();
+                    let mode = status.load(Ordering::SeqCst);
+                    if mode == AWAY {
+                        continue;
+                    }
+                    if mode == HANGS && ["/v1/swap", "/v1/checkstate"].contains(&path.as_str()) {
+                        hung.push(stream);
+                        hangs.fetch_add(1, Ordering::SeqCst);
+                        continue;
+                    }
+                    let (code, answer) = match path.as_str() {
+                        "/v1/info" => (200, json(&MintInfo::default())),
+                        "/v1/keysets" => (200, json(&keysets)),
+                        p if p.starts_with("/v1/keys") => (200, json(&keyset)),
+                        "/v1/checkstate" => {
+                            let asked: CheckStateRequest = serde_json::from_slice(&body).unwrap();
+                            let gone = gone.lock().unwrap();
+                            let state = |y| match gone.contains(&y) {
+                                true => ProofState::Spent,
+                                false => ProofState::Unspent,
+                            };
+                            let states =
+                                asked.ys.into_iter().map(|y| StateOf::from((y, state(y)))).collect();
+                            (200, json(&CheckStateResponse { states }))
+                        }
+                        "/v1/restore" if matches!(mode, 404 | 500) => (mode, "no".into()),
+                        "/v1/restore" => {
+                            let asked: RestoreRequest = serde_json::from_slice(&body).unwrap();
+                            let known = |out: &cdk::nuts::BlindedMessage| {
+                                signed.iter().find(|(blinded, _)| *blinded == out.blinded_secret)
+                            };
+                            let (outputs, signatures) = asked
+                                .outputs
+                                .into_iter()
+                                .filter_map(|out| {
+                                    let signature = known(&out)?.1.clone();
+                                    Some((out, signature))
+                                })
+                                .unzip();
+                            (200, json(&RestoreResponse { outputs, signatures }))
+                        }
+                        "/v1/swap" => match status.load(Ordering::SeqCst) {
+                            code @ (200 | LOST | LAST) => {
+                                let asked: SwapRequest = serde_json::from_slice(&body).unwrap();
+                                let ys = asked.inputs().ys().unwrap();
+                                let mut gone = gone.lock().unwrap();
+                                let again = asked.outputs().iter().any(|out| {
+                                    signed.iter().any(|(before, _)| *before == out.blinded_secret)
+                                });
+                                let spent = ys.iter().any(|y| gone.contains(y));
+                                if spent || again {
+                                    let refused = match spent {
+                                        true => r#"{"code":11001,"detail":"Token already spent"}"#,
+                                        false => r#"{"code":11003,"detail":"Blinded message already signed"}"#,
+                                    };
+                                    let _ = write!(
+                                        stream,
+                                        "HTTP/1.1 400 X\r\nContent-Type: application/json\r\n\
+                                         Content-Length: {}\r\nConnection: close\r\n\r\n{refused}",
+                                        refused.len()
+                                    );
+                                    continue;
+                                }
+                                gone.extend(ys);
+                                drop(gone);
+                                let signatures: Vec<_> = asked
+                                    .outputs()
+                                    .iter()
+                                    .map(|out| BlindSignature {
+                                        amount: out.amount,
+                                        keyset_id: out.keyset_id,
+                                        c: cdk::dhke::sign_message(
+                                            &signing[&out.amount],
+                                            &out.blinded_secret,
+                                        )
+                                        .unwrap(),
+                                        dleq: None,
+                                    })
+                                    .collect();
+                                let outputs = asked.outputs().iter().map(|out| out.blinded_secret);
+                                signed.extend(outputs.zip(signatures.iter().cloned()));
+                                if code == LAST {
+                                    status.store(AWAY, Ordering::SeqCst);
+                                }
+                                if code != 200 {
+                                    continue;
+                                }
+                                (200, json(&SwapResponse { signatures }))
+                            }
+                            other => (other, "no".to_string()),
+                        },
+                        _ => (404, "no".to_string()),
+                    };
+                    let _ = write!(
+                        stream,
+                        "HTTP/1.1 {code} X\r\nContent-Type: application/json\r\n\
+                         Content-Length: {}\r\nConnection: close\r\n\r\n{answer}",
+                        answer.len()
+                    );
+                }
+            });
+            LoopbackMint {
+                url,
+                id,
+                keys,
+                swap,
+                spent,
+                hung: hung_on,
+            }
+        }
+
+        /// A token of `sat` (one of the keyset's amounts) at this mint.
+        fn token(&self, sat: u64) -> String {
+            let proof = self.proof(sat);
+            Token::new(
+                mint_of(&self.url).unwrap(),
+                vec![proof],
+                None,
+                CurrencyUnit::Sat,
+            )
+            .to_string()
+        }
+
+        /// A proof of `sat` (one of the keyset's amounts) of this mint.
+        fn proof(&self, sat: u64) -> cdk::nuts::Proof {
+            let secret = cdk::secret::Secret::generate();
+            let point = cdk::dhke::hash_to_curve(secret.as_bytes()).unwrap();
+            let c = cdk::dhke::sign_message(&self.keys[&Amount::from(sat)], &point).unwrap();
+            cdk::nuts::Proof::new(Amount::from(sat), self.id, secret, c)
+        }
+
+        fn swap_answers(&self, code: u16) {
+            self.swap.store(code, std::sync::atomic::Ordering::SeqCst);
+        }
+    }
+
+    /// A pasted token names its mint, and anyone can paste one. A mint is
+    /// kept among the wallet's (asked by every balance) once a token of it
+    /// is taken, or may have been; a receive that fails otherwise leaves none
+    /// behind that the wallet did not have, though the library wrote it down
+    /// on learning its keysets. Where the swap was left unanswered, the next
+    /// balance finishes it there.
+    #[test]
+    fn a_receive_keeps_its_mint_only_where_money_may_be() {
+        let dir = Scratch::new();
+        let words = new_words().unwrap();
+        let mints = || {
+            tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+                .unwrap()
+                .block_on(async {
+                    let purse = Purse::open(dir.path(), &words, 1).await.unwrap();
+                    let mut mints: Vec<String> = purse
+                        .mints()
+                        .await
+                        .unwrap()
+                        .iter()
+                        .map(|m| m.to_string())
+                        .collect();
+                    mints.sort();
+                    (mints, purse.held().await.unwrap())
+                })
+        };
+        let act = |action: &str, params: Value| act(dir.path(), &words, action, &params, 1);
+        let receive = |token: String| act("receive", json!({ "token": token }));
+        let url = |mint: &LoopbackMint| mint_of(&mint.url).unwrap().to_string();
+
+        // Refused by the mint (a 4xx: nothing of it was taken).
+        let refusing = LoopbackMint::new();
+        refusing.swap_answers(400);
+        assert!(receive(refusing.token(64))["error"].is_string());
+        assert_eq!(mints().0, Vec::<String>::new());
+
+        // Not answered (a 5xx: the token may have been taken). The mint is
+        // kept, and the next balance finishes the swap there.
+        let silent = LoopbackMint::new();
+        silent.swap_answers(500);
+        assert!(receive(silent.token(64))["error"].is_string());
+        assert_eq!(mints(), (vec![url(&silent)], [(url(&silent), 0)].into()));
+        silent.swap_answers(200);
+        let balance = act("balance", json!({}));
+        assert_eq!(balance["unheard"], json!([]), "{balance}");
+        assert_eq!(mints().1[&url(&silent)], 64);
+
+        // Taken: kept, with what it holds there.
+        let good = LoopbackMint::new();
+        let got = receive(good.token(64));
+        assert_eq!(got["sat"], 64, "{got}");
+        let mut both = vec![url(&silent), url(&good)];
+        both.sort();
+        assert_eq!(mints().0, both);
+        assert_eq!(mints().1[&url(&good)], 64);
+
+        // A mint the wallet has stays, whatever a token of it does.
+        good.swap_answers(400);
+        assert!(receive(good.token(32))["error"].is_string());
+        assert_eq!(mints().0, both);
+    }
+
+    /// The mint exchanges a coin to make a token of, and its answer is lost,
+    /// with the mint there or away after it, or it fails to: what the
+    /// wallet holds after that is what the mint has for it, and not the coin
+    /// beside what it was exchanged for. As long as it does not know, the
+    /// mint is named, and the coin still counts to what the wallet may hold.
+    #[test]
+    fn a_coin_exchanged_unheard_is_not_held_twice() {
+        for answers in [LOST, LAST, 500] {
+            let dir = Scratch::new();
+            let words = new_words().unwrap();
+            let act = |action: &str, params: Value| act(dir.path(), &words, action, &params, 1);
+            let mint = LoopbackMint::new();
+            let url = mint_of(&mint.url).unwrap();
+            assert_eq!(act("receive", json!({ "token": mint.token(1) }))["sat"], 1);
+            tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap().block_on(async {
+                let purse = Purse::open(dir.path(), &words, 1).await.unwrap();
+                let coin = ProofInfo::new(mint.proof(128), url.clone(), ProofState::Unspent, CurrencyUnit::Sat);
+                purse.db.update_proofs(vec![coin.unwrap()], vec![]).await.unwrap();
+            });
+            assert_eq!(act("balance", json!({}))["total"], 129);
+
+            mint.swap_answers(answers);
+            let send = |sat: u64| act("send", json!({ "mints": [mint.url], "sat": sat }));
+            // The coins of the token `sent`, none of which is spent.
+            let good = |sent: Value| {
+                let token = Token::from_str(sent["token"].as_str().unwrap_or_else(|| panic!("{sent}"))).unwrap();
+                let info = [cdk::nuts::KeySetInfo {
+                    id: mint.id,
+                    unit: CurrencyUnit::Sat,
+                    active: true,
+                    input_fee_ppk: 0,
+                    final_expiry: None,
+                }];
+                let ys = token.proofs(&info).unwrap().ys().unwrap();
+                let spent = mint.spent.lock().unwrap();
+                assert!(ys.iter().all(|y| !spent.contains(y)), "a coin that is spent is in it");
+            };
+            let balance = |total: u64, unheard: Value| {
+                let after = act("balance", json!({}));
+                assert_eq!((&after["total"], &after["unheard"]), (&json!(total), &unheard), "{after}");
+            };
+            let sent = send(100);
+            let mut holds = 129;
+            match answers {
+                // Asked what it had made, it says so.
+                LOST => {
+                    good(sent);
+                    holds -= 100;
+                }
+                LAST => {
+                    assert_eq!(sent["unheard"], true, "{sent}");
+                    balance(1, json!([url.to_string()]));
+                    let full = act("top_up", json!({ "mint": mint.url, "sat": CAP_SAT - 100 }));
+                    assert!(full["error"].as_str().unwrap().contains("and has 129 "), "{full}");
+                }
+                // It did not say no: it may have been asked, and do it yet.
+                _ => {
+                    assert!(sent["error"].is_string() && sent["unheard"].is_null(), "{sent}");
+                    balance(1, json!([url.to_string()]));
+                }
+            }
+            mint.swap_answers(200);
+            if answers == 500 {
+                // Tried again at once: what is held back is asked for first.
+                good(send(100));
+                holds -= 100;
+            }
+            // What was held back is no money that came in.
+            assert_eq!(act("finish", json!({ "mint": mint.url }))["sat"], 0);
+            balance(holds, json!([]));
+            // All of it in one token.
+            good(send(holds));
+            balance(0, json!([]));
+        }
+    }
+
+    /// A mint that hangs on what became of an exchange, and on which coins
+    /// are spent, is waited for once: what is not held back there can be
+    /// spent, and nothing asked after that waits again.
+    #[test]
+    fn a_mint_that_hangs_is_waited_for_once() {
+        let dir = Scratch::new();
+        let words = new_words().unwrap();
+        let act = |action: &str, params: Value| act(dir.path(), &words, action, &params, 1);
+        let mint = LoopbackMint::new();
+        assert_eq!(act("receive", json!({ "token": mint.token(1) }))["sat"], 1);
+        // One coin: what is received may be split.
+        tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap().block_on(async {
+            let purse = Purse::open(dir.path(), &words, 1).await.unwrap();
+            let url = mint_of(&mint.url).unwrap();
+            let coin = ProofInfo::new(mint.proof(128), url, ProofState::Unspent, CurrencyUnit::Sat);
+            purse.db.update_proofs(vec![coin.unwrap()], vec![]).await.unwrap();
+        });
+        mint.swap_answers(500);
+        assert!(act("send", json!({ "mints": [mint.url], "sat": 100 }))["error"].is_string());
+        looked_over().retain(|(of, _)| of != dir.path());
+        mint.swap_answers(HANGS);
+        let url = mint_of(&mint.url).unwrap().to_string();
+        let asked = Instant::now();
+        let after = act("balance", json!({}));
+        assert_eq!((&after["total"], &after["unheard"]), (&json!(1), &json!([url])), "{after}");
+        assert!(asked.elapsed() >= ASIDE_TIME, "it was not asked");
+        let hung = || mint.hung.load(std::sync::atomic::Ordering::SeqCst);
+        let before = hung();
+        assert!(before > 0);
+        assert!(act("send", json!({ "mints": [mint.url], "sat": 1 }))["token"].is_string());
+        assert_eq!(hung(), before, "it was waited for again");
+        // Once it answers, and is asked again, all is there.
+        mint.swap_answers(200);
+        LATER.lock().unwrap().retain(|((_, (of, _)), _)| of != dir.path());
+        let after = act("balance", json!({}));
+        assert_eq!((&after["total"], &after["unheard"]), (&json!(128), &json!([])), "{after}");
+    }
+
+    /// A coin an earlier version left counted although it is spent goes when
+    /// the mint is first asked after the app starts, and a token made then is
+    /// good. What a stop left held while a token was being made is there
+    /// again when the wallet is next opened, before any mint is asked.
+    #[test]
+    fn what_an_earlier_run_left_is_put_right() {
+        let dir = Scratch::new();
+        let words = new_words().unwrap();
+        let act = |action: &str, params: Value| act(dir.path(), &words, action, &params, 1);
+        let mint = LoopbackMint::new();
+        let url = mint_of(&mint.url).unwrap();
+        assert_eq!(act("receive", json!({ "token": mint.token(64) }))["sat"], 64);
+        let block = || tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+        block().block_on(async {
+            let purse = Purse::open(dir.path(), &words, 1).await.unwrap();
+            let coin = ProofInfo::new(mint.proof(128), url.clone(), ProofState::Unspent, CurrencyUnit::Sat).unwrap();
+            mint.spent.lock().unwrap().push(coin.y);
+            purse.db.update_proofs(vec![coin], vec![]).await.unwrap();
+        });
+        // As when the app starts.
+        looked_over().retain(|(of, _)| of != dir.path());
+        assert_eq!(act("balance", json!({}))["total"], 64);
+
+        block().block_on(async {
+            let purse = Purse::open(dir.path(), &words, 1).await.unwrap();
+            let wallet = purse.at(&url).unwrap();
+            std::mem::forget(fips_exit_coins::token(&wallet, &purse.seed, 64, &mut Done::default()).await.unwrap());
+            assert_eq!(purse.held().await.unwrap()[&url.to_string()], 0);
+        });
+        mint.swap_answers(500);
+        assert_eq!(act("room", json!({}))["room"], CAP_SAT - 64);
+        assert!(act("send", json!({ "mints": [mint.url], "sat": 64 }))["token"].is_string());
+    }
+
+    /// A wallet that turned out to know less than its words were used for
+    /// says so of the mint, over a start of the app too, until it was asked
+    /// to find the rest there. A token that is out stays out then.
+    #[test]
+    fn a_wallet_that_is_behind_says_so_till_it_is_restored() {
+        let dir = Scratch::new();
+        let words = new_words().unwrap();
+        let act = |action: &str, params: Value| act(dir.path(), &words, action, &params, 1);
+        let mint = LoopbackMint::new();
+        let url = mint_of(&mint.url).unwrap();
+        assert_eq!(act("receive", json!({ "token": mint.token(8) }))["sat"], 8);
+        let sent = act("send", json!({ "mints": [mint.url], "sat": 8 }));
+        assert!(sent["token"].is_string(), "{sent}");
+        assert_eq!(act("receive", json!({ "token": mint.token(64) }))["sat"], 64);
+        tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap().block_on(async {
+            let purse = Purse::open(dir.path(), &words, 1).await.unwrap();
+            let wallet = purse.at(&url).unwrap();
+            let held = wallet.get_unspent_proofs().await.unwrap().ys().unwrap();
+            purse.db.update_proofs(vec![], held).await.unwrap();
+            for behind in [true, true, false] {
+                purse.note_behind(&wallet, &Done { behind, ..Done::default() });
+            }
+        });
+        let balance = |total: u64, behind: Value| {
+            let after = act("balance", json!({}));
+            assert_eq!((&after["total"], &after["behind"]), (&json!(total), &behind), "{after}");
+            assert_eq!(after["unheard"], json!([]));
+        };
+        balance(0, json!([url.to_string()]));
+        balance(0, json!([url.to_string()]));
+        // With the token that is out: the mint calls it unspent.
+        assert_eq!(act("restore", json!({ "mint": mint.url }))["unspent"], 72);
+        balance(64, json!([]));
+        let back = act("take_back", json!({ "id": sent["id"] }));
+        assert!(back["error"].is_null(), "{back}");
+        balance(72, json!([]));
+    }
+
+    /// A restore that is cut short leaves the note that there may be more;
+    /// a mint that cannot restore leaves none.
+    #[test]
+    fn a_restore_cut_short_says_there_may_be_more() {
+        let dir = Scratch::new();
+        let words = new_words().unwrap();
+        let act = |action: &str, params: Value| act(dir.path(), &words, action, &params, 1);
+        let mint = LoopbackMint::new();
+        let url = mint_of(&mint.url).unwrap().to_string();
+        assert_eq!(act("receive", json!({ "token": mint.token(64) }))["sat"], 64);
+        let restore = |status: u16| {
+            mint.swap.store(status, std::sync::atomic::Ordering::SeqCst);
+            let said = act("restore", json!({ "mint": mint.url }));
+            (said["error"].is_string(), act("balance", json!({}))["behind"].clone())
+        };
+        assert_eq!(restore(404), (true, json!([])));
+        assert_eq!(restore(500), (true, json!([url])));
+        assert_eq!(restore(404), (true, json!([url])));
+        assert_eq!(restore(200), (false, json!([])));
+    }
+
+    /// Words that were used on another phone: a payment here that is refused
+    /// for that says what to do about it, and is made once that is done.
+    #[test]
+    fn a_payment_that_fails_for_being_behind_says_what_to_do() {
+        let (there, here) = (Scratch::new(), Scratch::new());
+        let words = new_words().unwrap();
+        let mint = LoopbackMint::new();
+        let url = mint_of(&mint.url).unwrap();
+        assert_eq!(act(there.path(), &words, "receive", &json!({ "token": mint.token(64) }), 1)["sat"], 64);
+        let act = |action: &str, params: Value| act(here.path(), &words, action, &params, 1);
+        tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap().block_on(async {
+            let purse = Purse::open(here.path(), &words, 1).await.unwrap();
+            purse.meet(&url).await.unwrap();
+            let coin = ProofInfo::new(mint.proof(128), url.clone(), ProofState::Unspent, CurrencyUnit::Sat);
+            purse.db.update_proofs(vec![coin.unwrap()], vec![]).await.unwrap();
+        });
+        let send = || act("send", json!({ "mints": [mint.url], "sat": 100 }));
+        let refused = send();
+        assert!(refused["error"].as_str().unwrap().contains("Restore at a mint"), "{refused}");
+        assert_eq!(act("balance", json!({}))["behind"], json!([url.to_string()]));
+        assert_eq!(act("restore", json!({ "mint": mint.url }))["unspent"], 64);
+        assert!(send()["token"].is_string());
+        let after = act("balance", json!({}));
+        assert_eq!((&after["total"], &after["behind"]), (&json!(92), &json!([])), "{after}");
+    }
+
+    /// Coins set aside, as their mint lists their keyset no more, are found
+    /// again by a restore: they are set aside once more, and count once.
+    #[test]
+    fn what_is_set_aside_counts_once() {
+        let dir = Scratch::new();
+        let words = new_words().unwrap();
+        let mint = LoopbackMint::new();
+        assert_eq!(act(dir.path(), &words, "receive", &json!({ "token": mint.token(64) }), 1)["sat"], 64);
+        tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap().block_on(async {
+            let purse = Purse::open(dir.path(), &words, 1).await.unwrap();
+            let wallet = purse.at(&mint_of(&mint.url).unwrap()).unwrap();
+            let coins = purse.db.get_proofs(None, None, Some(vec![ProofState::Unspent]), None).await.unwrap();
+            let another = [Id::from_str("00ffffffffffffff").unwrap()];
+            for _ in 0..2 {
+                purse.db.update_proofs(coins.clone(), vec![]).await.unwrap();
+                assert_eq!(purse.set_aside_unlisted(&wallet, &another).await.unwrap(), 64);
+                assert_eq!(purse.unlisted(), 64);
+                assert_eq!(wallet.total_balance().await.unwrap().to_u64(), 0);
+            }
+            assert_eq!(purse.set_aside_unlisted(&wallet, &[mint.id]).await.unwrap(), 0);
+            assert_eq!((purse.unlisted(), wallet.total_balance().await.unwrap().to_u64()), (0, 64));
+        });
     }
 
     /// Against a mint (fips-exit's `fips-exit-test-mint serve`, whose
@@ -1107,8 +2085,8 @@ mod tests {
         assert_eq!(balance["at_these"], 520);
 
         // The cap counts what may be paid too: with 520 held, an open
-        // invoice of 19,000 leaves room for 480 more, not 19,480.
-        act("top_up", json!({ "mint": mint, "sat": 19_000 }));
+        // invoice of all but 1,000 leaves room for 480 more.
+        act("top_up", json!({ "mint": mint, "sat": CAP_SAT - 1_000 }));
         let over = super::act(
             dir.path(),
             &words,
@@ -1176,5 +2154,20 @@ mod tests {
         let again = Scratch::new();
         let found = super::act(again.path(), &words, "restore", &json!({ "mint": mint }), 1);
         assert!(found["unspent"].as_u64().unwrap() >= 460, "{found}");
+
+        // The exit's word that a token arrived, the mint not asked about it
+        // yet: written down; once redeemed, the next balance strikes it off
+        // without its being asked about.
+        let sent = act(
+            "send",
+            json!({ "mints": [mint], "sat": 30, "npub": "npub1exit", "package": "small" }),
+        );
+        let id = sent["id"].as_str().unwrap();
+        assert_eq!(act("settled", json!({ "id": id, "arrived": true }))["state"], "out");
+        let out = act("balance", json!({}))["out"].clone();
+        assert_eq!((&out[0]["id"], &out[0]["arrived"]), (&json!(id), &json!(1)), "{out}");
+        let got = super::act(other.path(), &theirs, "receive", &json!({ "token": sent["token"] }), 1);
+        assert!(got["sat"].as_u64().unwrap() > 0, "{got}");
+        assert_eq!(act("balance", json!({}))["out"], json!([]));
     }
 }
