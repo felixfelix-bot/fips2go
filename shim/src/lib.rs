@@ -31,6 +31,7 @@ pub mod pump;
 pub mod shop;
 pub mod tokens;
 pub mod report;
+pub mod tollgate;
 pub mod update;
 #[cfg(feature = "wallet")]
 pub mod wallet;
