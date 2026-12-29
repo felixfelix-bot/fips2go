@@ -1,0 +1,52 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- French translation of values/strings_buyer.xml, made by machine.
+     Corrections are welcome: https://github.com/fr34aky/fips2go -->
+<resources>
+
+    <string name="buyer_back">Retour</string>
+    <string name="buyer_title">Acheter à cette sortie</string>
+    <string name="buyer_budget_header">Où en est ce téléphone aujourd\'hui</string>
+    <string name="buyer_budget_left">%1$s sat restants aujourd\'hui</string>
+    <string name="buyer_budget_detail">Sur %1$s sat par jour · %2$s réservés · %3$s dépensés</string>
+    <plurals name="buyer_budget_quarantined">
+        <item quantity="one">%d achat attend votre mot : aucun argent ne bouge tout seul.</item>
+        <item quantity="many">%d achats attendent votre mot : aucun argent ne bouge tout seul.</item>
+        <item quantity="other">%d achats attendent votre mot : aucun argent ne bouge tout seul.</item>
+    </plurals>
+    <string name="buyer_budget_channels_off">Payer par un canal n\'est pas proposé. Chaque achat est vérifié contre le plafond du jour avant d\'être envoyé : cette app ne dépense jamais plus que vous ne l\'autorisez.</string>
+    <string name="buyer_choose_header">Choisir un paquet</string>
+    <string name="buyer_left_after">%1$s sat restants après</string>
+    <string name="buyer_over_cap">Au-delà du plafond du jour : %1$s sat restants</string>
+    <string name="buyer_decision_ok">%1$s pour %2$s, %3$s sat : sous le plafond du jour</string>
+    <string name="buyer_decision_over_cap">Ce paquet coûte %1$d sat et il reste %2$d sat aujourd\'hui : il dépasserait le plafond, il n\'est donc pas envoyé.</string>
+    <string name="buyer_decision_paused">La sortie est en pause : elle ne vend rien pour l\'instant, rien n\'est donc envoyé.</string>
+    <string name="buyer_decision_no_such">La sortie ne vend pas %1$s.</string>
+    <string name="buyer_buy">L\'acheter</string>
+    <string name="buyer_buy_note">Vérifié contre le plafond du jour avant l\'envoi. Payé depuis votre propre portefeuille, jamais tout seul.</string>
+    <string name="buyer_buying">Envoi de l\'achat…</string>
+    <string name="buyer_bought">Payé : %1$d sat arrivés à la sortie.</string>
+    <string name="buyer_buy_unknown">Le résultat n\'est pas connu : %1$s. %2$s</string>
+    <string name="buyer_buy_unknown_quarantine">Il est gardé en quarantaine : dites ci-dessous si l\'argent a été dépensé, et rien ne sera retenté tout seul.</string>
+    <string name="buyer_buy_refused">La sortie l\'a refusé : %1$s</string>
+    <string name="buyer_grant_header">Ce que la sortie a accordé</string>
+    <string name="buyer_grant_line">Paquet %1$s : %2$s, %3$s restants, jusqu\'au %4$s</string>
+    <string name="buyer_grant_line_open">Paquet %1$s : %2$s, %3$s restants</string>
+    <string name="buyer_grant_you">Ce téléphone en fait partie.</string>
+    <string name="buyer_grant_not_you">Ce téléphone n\'en fait pas partie : ajoutez-le, ou utilisez-le sur un autre appareil.</string>
+    <string name="buyer_use_exit">L\'utiliser sur ce téléphone</string>
+    <string name="buyer_claims_header">Achats que la porte garde</string>
+    <string name="buyer_claim_line">%1$s · %2$s · %3$d sat</string>
+    <string name="buyer_claim_quarantined">%1$s · %2$d sat · inconnu depuis %3$s</string>
+    <string name="buyer_reconcile_spent">Il a été dépensé</string>
+    <string name="buyer_reconcile_not_spent">Il n\'a pas été dépensé</string>
+    <string name="buyer_reconciled_spent">Réglé : %1$s a été dépensé, et le plafond le compte.</string>
+    <string name="buyer_reconciled_not_spent">Réglé : %1$s n\'a pas été dépensé, et ses sat sont de nouveau libres.</string>
+    <string name="buyer_reconcile_failed">Votre mot n\'a pas pu être pris : %1$s</string>
+    <string name="buyer_policy_failed">La porte n\'a pas pu être interrogée : %1$s</string>
+    <string name="buyer_no_exit">Aucune sortie nommée : revenez et choisissez-en une.</string>
+    <string name="buyer_exit_no_terms">La sortie ne dit rien de ce qu\'elle vend. Rien ne s\'achète ici.</string>
+    <string name="buyer_connect_first">Connectez-vous d\'abord au maillage : la sortie et la porte sont interrogées par lui.</string>
+    <string name="buyer_asking_exit">Question à la sortie…</string>
+    <string name="buyer_exit_not_asked">La sortie n\'a pas pu être interrogée : %1$s</string>
+    <string name="buyer_open">Acheter avec TollGate</string>
+</resources>

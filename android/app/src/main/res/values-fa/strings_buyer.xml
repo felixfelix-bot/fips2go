@@ -1,0 +1,51 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Persian translation of values/strings_buyer.xml, made by machine.
+     Corrections are welcome: https://github.com/fr34aky/fips2go -->
+<resources>
+
+    <string name="buyer_back">بازگشت</string>
+    <string name="buyer_title">خرید از این خروجی</string>
+    <string name="buyer_budget_header">این تلفن امروز کجاست</string>
+    <string name="buyer_budget_left">امروز %1$s sat مانده</string>
+    <string name="buyer_budget_detail">از %1$s sat در روز · %2$s رزرو شده · %3$s خرج شده</string>
+    <plurals name="buyer_budget_quarantined">
+        <item quantity="one">%d خرید منتظر حرف شماست: پول خودبه‌خود حرکت نمی‌کند.</item>
+        <item quantity="other">%d خرید منتظر حرف شماست: پول خودبه‌خود حرکت نمی‌کند.</item>
+    </plurals>
+    <string name="buyer_budget_channels_off">پرداخت از کانال ارائه نمی‌شود. هر خرید پیش از ارسال با سقف روزانه سنجیده می‌شود: این برنامه هرگز بیش از آنچه اجازه می‌دهید خرج نمی‌کند.</string>
+    <string name="buyer_choose_header">بسته‌ای انتخاب کنید</string>
+    <string name="buyer_left_after">پس از آن %1$s sat می‌ماند</string>
+    <string name="buyer_over_cap">بیش از سقف امروز: %1$s sat مانده</string>
+    <string name="buyer_decision_ok">%1$s برای %2$s، %3$s sat: زیر سقف امروز</string>
+    <string name="buyer_decision_over_cap">این بسته %1$d sat هزینه دارد و امروز %2$d sat مانده: از سقف می‌گذرد، پس فرستاده نمی‌شود.</string>
+    <string name="buyer_decision_paused">خروجی در حالت توقف است: اکنون چیزی نمی‌فروشد، پس چیزی فرستاده نمی‌شود.</string>
+    <string name="buyer_decision_no_such">خروجی %1$s را نمی‌فروشد.</string>
+    <string name="buyer_buy">بخر</string>
+    <string name="buyer_buy_note">پیش از ارسال با سقف روزانه سنجیده می‌شود. از کیف پول خودتان پرداخت می‌شود، هرگز به‌خودی‌خود.</string>
+    <string name="buyer_buying">در حال فرستادن خرید…</string>
+    <string name="buyer_bought">پرداخت شد: %1$d sat به خروجی رسید.</string>
+    <string name="buyer_buy_unknown">نتیجه معلوم نیست: %1$s. %2$s</string>
+    <string name="buyer_buy_unknown_quarantine">در قرنطینه می‌ماند: پایین بگویید پول خرج شد یا نه، و چیزی خودبه‌خود دوباره تلاش نمی‌شود.</string>
+    <string name="buyer_buy_refused">خروجی رد کرد: %1$s</string>
+    <string name="buyer_grant_header">آنچه خروجی اعطا کرد</string>
+    <string name="buyer_grant_line">بسته %1$s: %2$s، %3$s مانده، تا %4$s</string>
+    <string name="buyer_grant_line_open">بسته %1$s: %2$s، %3$s مانده</string>
+    <string name="buyer_grant_you">این تلفن در آن است.</string>
+    <string name="buyer_grant_not_you">این تلفن در آن نیست: اضافه‌اش کنید، یا روی دستگاه دیگری به کارش ببرید.</string>
+    <string name="buyer_use_exit">روی این تلفن به کار ببر</string>
+    <string name="buyer_claims_header">خریدهایی که دروازه نگه می‌دارد</string>
+    <string name="buyer_claim_line">%1$s · %2$s · %3$d sat</string>
+    <string name="buyer_claim_quarantined">%1$s · %2$d sat · از %3$s نامعلوم</string>
+    <string name="buyer_reconcile_spent">خرج شد</string>
+    <string name="buyer_reconcile_not_spent">خرج نشد</string>
+    <string name="buyer_reconciled_spent">روشن شد: %1$s خرج شد، و سقف آن را می‌شمارد.</string>
+    <string name="buyer_reconciled_not_spent">روشن شد: %1$s خرج نشد، و sat آن دوباره آزاد است.</string>
+    <string name="buyer_reconcile_failed">حرف شما پذیرفته نشد: %1$s</string>
+    <string name="buyer_policy_failed">دروازه پرسیده نشد: %1$s</string>
+    <string name="buyer_no_exit">هیچ خروجی نامبرده نشد: برگردید و یکی را انتخاب کنید.</string>
+    <string name="buyer_exit_no_terms">خروجی نمی‌گوید چه می‌فروشد. اینجا چیزی خریده نمی‌شود.</string>
+    <string name="buyer_connect_first">نخست به شبکه وصل شوید: خروجی و دروازه از آن پرسیده می‌شوند.</string>
+    <string name="buyer_asking_exit">از خروجی پرسیده می‌شود…</string>
+    <string name="buyer_exit_not_asked">از خروجی پرسیده نشد: %1$s</string>
+    <string name="buyer_open">خرید با TollGate</string>
+</resources>

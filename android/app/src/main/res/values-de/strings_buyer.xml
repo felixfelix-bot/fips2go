@@ -1,0 +1,51 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- German translation of values/strings_buyer.xml, made by machine.
+     Corrections are welcome: https://github.com/fr34aky/fips2go -->
+<resources>
+
+    <string name="buyer_back">Zurück</string>
+    <string name="buyer_title">Bei diesem Exit kaufen</string>
+    <string name="buyer_budget_header">Wo dieses Telefon heute steht</string>
+    <string name="buyer_budget_left">%1$s sat heute übrig</string>
+    <string name="buyer_budget_detail">Von %1$s sat pro Tag · %2$s reserviert · %3$s ausgegeben</string>
+    <plurals name="buyer_budget_quarantined">
+        <item quantity="one">%d Kauf wartet auf dein Wort dazu: kein Geld bewegt sich von selbst.</item>
+        <item quantity="other">%d Käufe warten auf dein Wort dazu: kein Geld bewegt sich von selbst.</item>
+    </plurals>
+    <string name="buyer_budget_channels_off">Zahlen über einen Kanal wird nicht angeboten. Jeder Kauf wird vor dem Senden gegen das Tageslimit geprüft: Diese App gibt nie mehr aus, als du erlaubst.</string>
+    <string name="buyer_choose_header">Paket wählen</string>
+    <string name="buyer_left_after">%1$s sat danach übrig</string>
+    <string name="buyer_over_cap">Über dem Tageslimit: %1$s sat übrig</string>
+    <string name="buyer_decision_ok">%1$s für %2$s, %3$s sat: unter dem Tageslimit</string>
+    <string name="buyer_decision_over_cap">Dieses Paket kostet %1$d sat und heute sind %2$d sat übrig: es ginge über das Limit, deshalb wird es nicht gesendet.</string>
+    <string name="buyer_decision_paused">Der Exit ist pausiert: er verkauft gerade nichts, also wird nichts gesendet.</string>
+    <string name="buyer_decision_no_such">Der Exit verkauft %1$s nicht.</string>
+    <string name="buyer_buy">Kaufen</string>
+    <string name="buyer_buy_note">Wird vor dem Senden gegen das Tageslimit geprüft. Aus deiner eigenen Wallet bezahlt, nie von selbst.</string>
+    <string name="buyer_buying">Kauf wird gesendet…</string>
+    <string name="buyer_bought">Bezahlt: %1$d sat sind beim Exit angekommen.</string>
+    <string name="buyer_buy_unknown">Der Ausgang ist nicht bekannt: %1$s. %2$s</string>
+    <string name="buyer_buy_unknown_quarantine">Er bleibt in Quarantäne: sag unten, ob das Geld ausgegeben wurde, und nichts wird von selbst erneut versucht.</string>
+    <string name="buyer_buy_refused">Der Exit hat es abgelehnt: %1$s</string>
+    <string name="buyer_grant_header">Was der Exit gewährt hat</string>
+    <string name="buyer_grant_line">Paket %1$s: %2$s, %3$s übrig, bis %4$s</string>
+    <string name="buyer_grant_line_open">Paket %1$s: %2$s, %3$s übrig</string>
+    <string name="buyer_grant_you">Dieses Telefon ist darin.</string>
+    <string name="buyer_grant_not_you">Dieses Telefon ist nicht darin: füge es hinzu, oder nutze es auf einem anderen Gerät.</string>
+    <string name="buyer_use_exit">Auf diesem Telefon nutzen</string>
+    <string name="buyer_claims_header">Käufe, die das Gate hält</string>
+    <string name="buyer_claim_line">%1$s · %2$s · %3$d sat</string>
+    <string name="buyer_claim_quarantined">%1$s · %2$d sat · unbekannt seit %3$s</string>
+    <string name="buyer_reconcile_spent">Es wurde ausgegeben</string>
+    <string name="buyer_reconcile_not_spent">Es wurde nicht ausgegeben</string>
+    <string name="buyer_reconciled_spent">Geklärt: %1$s wurde ausgegeben, und das Limit zählt es.</string>
+    <string name="buyer_reconciled_not_spent">Geklärt: %1$s wurde nicht ausgegeben, und seine sat sind wieder frei.</string>
+    <string name="buyer_reconcile_failed">Dein Wort konnte nicht angenommen werden: %1$s</string>
+    <string name="buyer_policy_failed">Das Gate konnte nicht gefragt werden: %1$s</string>
+    <string name="buyer_no_exit">Kein Exit benannt: geh zurück und wähle einen.</string>
+    <string name="buyer_exit_no_terms">Der Exit sagt nichts, was er verkauft. Hier wird nichts gekauft.</string>
+    <string name="buyer_connect_first">Zuerst mit dem Mesh verbinden: Exit und Gate werden darüber gefragt.</string>
+    <string name="buyer_asking_exit">Der Exit wird gefragt…</string>
+    <string name="buyer_exit_not_asked">Der Exit konnte nicht gefragt werden: %1$s</string>
+    <string name="buyer_open">Mit TollGate kaufen</string>
+</resources>

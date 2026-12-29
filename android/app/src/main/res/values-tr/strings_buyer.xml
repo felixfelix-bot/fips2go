@@ -1,0 +1,51 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Turkish translation of values/strings_buyer.xml, made by machine.
+     Corrections are welcome: https://github.com/fr34aky/fips2go -->
+<resources>
+
+    <string name="buyer_back">Geri</string>
+    <string name="buyer_title">Bu çıkıştan satın al</string>
+    <string name="buyer_budget_header">Bu telefon bugün nerede</string>
+    <string name="buyer_budget_left">Bugün %1$s sat kaldı</string>
+    <string name="buyer_budget_detail">Günde %1$s sat üzerinden · %2$s ayrılmış · %3$s harcanmış</string>
+    <plurals name="buyer_budget_quarantined">
+        <item quantity="one">%d satın alma sizin sözünüzü bekliyor: para kendi kendine hareket etmez.</item>
+        <item quantity="other">%d satın alma sizin sözünüzü bekliyor: para kendi kendine hareket etmez.</item>
+    </plurals>
+    <string name="buyer_budget_channels_off">Kanaldan ödeme sunulmuyor. Her satın alma gönderilmeden önce günlük sınıra karşı denetlenir: bu uygulama izin verdiğinizden fazlasını asla harcamaz.</string>
+    <string name="buyer_choose_header">Bir paket seçin</string>
+    <string name="buyer_left_after">Ondan sonra %1$s sat kalır</string>
+    <string name="buyer_over_cap">Bugünkü sınırın üstünde: %1$s sat kaldı</string>
+    <string name="buyer_decision_ok">%1$s, %2$s için, %3$s sat: bugünkü sınırın altında</string>
+    <string name="buyer_decision_over_cap">Bu paket %1$d sat tutuyor ve bugün %2$d sat kaldı: sınırı aşacağı için gönderilmiyor.</string>
+    <string name="buyer_decision_paused">Çıkış duraklatıldı: şu anda hiçbir şey satmıyor, bu yüzden bir şey gönderilmiyor.</string>
+    <string name="buyer_decision_no_such">Çıkış %1$s satmıyor.</string>
+    <string name="buyer_buy">Satın al</string>
+    <string name="buyer_buy_note">Gönderilmeden önce günlük sınıra karşı denetlenir. Kendi cüzdanınızdan ödenir, asla kendiliğinden değil.</string>
+    <string name="buyer_buying">Satın alma gönderiliyor…</string>
+    <string name="buyer_bought">Ödendi: %1$d sat çıkışa ulaştı.</string>
+    <string name="buyer_buy_unknown">Sonuç bilinmiyor: %1$s. %2$s</string>
+    <string name="buyer_buy_unknown_quarantine">Karantinada tutuluyor: aşağıda paranın harcanıp harcanmadığını söyleyin, hiçbir şey kendi kendine yeniden denenmez.</string>
+    <string name="buyer_buy_refused">Çıkış reddetti: %1$s</string>
+    <string name="buyer_grant_header">Çıkışın verdiği</string>
+    <string name="buyer_grant_line">Paket %1$s: %2$s, %3$s kaldı, %4$s tarihine kadar</string>
+    <string name="buyer_grant_line_open">Paket %1$s: %2$s, %3$s kaldı</string>
+    <string name="buyer_grant_you">Bu telefon içinde.</string>
+    <string name="buyer_grant_not_you">Bu telefon içinde değil: ekleyin, ya da başka bir cihazda kullanın.</string>
+    <string name="buyer_use_exit">Bu telefonda kullan</string>
+    <string name="buyer_claims_header">Kapının tuttuğu satın almalar</string>
+    <string name="buyer_claim_line">%1$s · %2$s · %3$d sat</string>
+    <string name="buyer_claim_quarantined">%1$s · %2$d sat · %3$s tarihinden beri bilinmiyor</string>
+    <string name="buyer_reconcile_spent">Harcandı</string>
+    <string name="buyer_reconcile_not_spent">Harcanmadı</string>
+    <string name="buyer_reconciled_spent">Sonuçlandı: %1$s harcandı ve sınır bunu sayıyor.</string>
+    <string name="buyer_reconciled_not_spent">Sonuçlandı: %1$s harcanmadı ve sat\'i yeniden serbest.</string>
+    <string name="buyer_reconcile_failed">Sözünüz alınamadı: %1$s</string>
+    <string name="buyer_policy_failed">Kapıya sorulamadı: %1$s</string>
+    <string name="buyer_no_exit">Hiçbir çıkış adlandırılmadı: geri dönüp birini seçin.</string>
+    <string name="buyer_exit_no_terms">Çıkış ne sattığını söylemiyor. Burada bir şey satın alınmaz.</string>
+    <string name="buyer_connect_first">Önce ağa bağlanın: çıkış ve kapı onun üzerinden sorulur.</string>
+    <string name="buyer_asking_exit">Çıkışa soruluyor…</string>
+    <string name="buyer_exit_not_asked">Çıkışa sorulamadı: %1$s</string>
+    <string name="buyer_open">TollGate ile satın al</string>
+</resources>

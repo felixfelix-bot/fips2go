@@ -59,6 +59,21 @@ object BuyerModel {
     enum class Verdict { OK, PAUSED, OVER_CAP, NO_SUCH_PACKAGE }
 
     /**
+     * What the exit says this phone has there: the package it granted, and
+     * what is left of it. The shim's `package` action, which is the exit's
+     * own account of the grant (fips-exit's `docs/accounts.md`): the buyer
+     * sees what was given, and only after a purchase does one exist to show.
+     */
+    data class Grant(
+        val id: String,
+        val standing: String,
+        val bytesLeft: Long,
+        val until: Long?,
+        val members: Int,
+        val you: Boolean,
+    )
+
+    /**
      * [verdict] is what may happen; [remainingAfterSat] is what would be left
      * of the day's cap if the purchase went through (unchanged where it
      * cannot), so the screen can show the decision before the buyer commits.
@@ -172,6 +187,54 @@ object BuyerModel {
      *  which only the buyer's word (`reconcile`) settles. Nothing retries
      *  them by itself. */
     fun quarantined(json: String): List<Claim> = claims(json).filter { it.state == "Unknown" }
+
+    /** How many claims stand in each state, for a header: `Succeeded` 2,
+     *  `Unknown` 1. Nothing held counts nothing. */
+    fun states(claims: List<Claim>): Map<String, Int> =
+        claims.groupingBy { it.state }.eachCount()
+
+    /** What the exit says this phone has there (the `package` action), or
+     *  null where it holds no package for this exit: an answer with no id,
+     *  or not the answer at all. */
+    fun grant(json: String): Grant? {
+        val root = try {
+            JSONObject(json)
+        } catch (e: Exception) {
+            null
+        } ?: return null
+        val id = root.optString("id")
+        if (id.isEmpty()) return null
+        return Grant(
+            id = id,
+            standing = root.optString("standing"),
+            bytesLeft = root.optLong("bytes_left"),
+            until = if (root.has("until") && !root.isNull("until")) root.optLong("until") else null,
+            members = root.optJSONArray("members")?.length() ?: 0,
+            you = root.optBoolean("you", false),
+        )
+    }
+
+    /**
+     * Selecting an exit for this phone's route is offered only where the exit
+     * has granted a package and this phone is in it ([useAction]): selecting
+     * one this phone is not a member of would leave its traffic nowhere.
+     */
+    /** What the "use it on this phone" button does, from what the exit says
+     *  this phone holds there. */
+    enum class UseAction { JOIN, SELECT }
+
+    /**
+     * The button's meaning: `JOIN` where the exit keeps a package for this
+     * phone and it is not in it (the button puts it in first, then selects),
+     * `SELECT` where it is already in it, and null — no button — where there
+     * is no package to be in. Nothing is selected by itself: selecting is what
+     * the button does, and only after the buyer presses it.
+     */
+    fun useAction(grant: Grant?): UseAction? = when {
+        grant == null -> null
+        grant.you -> UseAction.SELECT
+        else -> UseAction.JOIN
+    }
 
     // ---- the decision the buyer is shown ------------------------------------
 

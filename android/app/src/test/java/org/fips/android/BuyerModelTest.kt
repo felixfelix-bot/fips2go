@@ -214,4 +214,83 @@ class BuyerModelTest {
         val raw = JSONObject(policyJson(quarantined = 0))
         assertEquals(0, raw.optInt("quarantined"))
     }
+
+    // ---- the package the exit granted ---------------------------------------
+
+    @Test
+    fun theGrantIsReadFromThePackagesAnswer() {
+        val g = BuyerModel.grant(
+            """{"id":"1gb","standing":"live","bytes_left":750000000,"until":1700000000,
+                "members":[{"name":"","address":"fd99::2"}],"you":true}"""
+        )
+        assertNotNull(g)
+        assertEquals("1gb", g!!.id)
+        assertEquals("live", g.standing)
+        assertEquals(750_000_000L, g.bytesLeft)
+        assertEquals(1_700_000_000L, g.until)
+        assertEquals(1, g.members)
+        assertTrue(g.you)
+    }
+
+    @Test
+    fun aGrantWithoutAStandingOrAnEndIsStillRead() {
+        val g = BuyerModel.grant("""{"id":"small","bytes_left":0,"you":false}""")
+        assertNotNull(g)
+        assertEquals("", g!!.standing)
+        assertNull(g.until)
+        assertEquals(0, g.members)
+        assertTrue(!g.you)
+    }
+
+    @Test
+    fun aMalformedOrEmptyGrantIsNull() {
+        assertNull(BuyerModel.grant("not json"))
+        assertNull(BuyerModel.grant(""))
+        // No package id: nothing was granted.
+        assertNull(BuyerModel.grant("""{"bytes_left":10,"you":true}"""))
+        assertNull(BuyerModel.grant("""{"error":"no key of a package is kept for this exit"}"""))
+    }
+
+    // ---- choosing the exit for the phone's route ----------------------------
+
+    /**
+     * What the "use it on this phone" button means, from what the exit says
+     * this phone holds there. `JOIN`: the exit keeps a package for this phone
+     * and it is not in it, so the button puts it in (`join`); `SELECT`: the
+     * phone is in the package, so the button selects the exit for the route;
+     * null: there is no package, so the button is not offered. Selecting an
+     * exit this phone is not a member of would leave its traffic nowhere.
+     */
+    @Test
+    fun theUseButtonJoinsBeforeItSelects() {
+        val notInIt = BuyerModel.grant("""{"id":"1gb","standing":"live","bytes_left":1,"you":false}""")
+        val inIt = BuyerModel.grant("""{"id":"1gb","standing":"live","bytes_left":1,"you":true}""")
+        assertEquals(BuyerModel.UseAction.JOIN, BuyerModel.useAction(notInIt))
+        assertEquals(BuyerModel.UseAction.SELECT, BuyerModel.useAction(inIt))
+        // No package at all: nothing to put this phone into and nothing to
+        // route through, so the button is not shown.
+        assertNull(BuyerModel.useAction(null))
+    }
+
+    // ---- the states of the claims, for the header ---------------------------
+
+    @Test
+    fun claimStatesAreCountedForTheHeader() {
+        val claims = BuyerModel.claims(
+            policyJson(
+                claims = """[{"id":"a","state":"Succeeded","package":"1gb","sat":1500,"mint":"m","at":1},
+                             {"id":"b","state":"Succeeded","package":"small","sat":64,"mint":"m","at":2},
+                             {"id":"c","state":"Unknown","package":"small","sat":64,"mint":"m","at":3}]"""
+            )
+        )
+        val states = BuyerModel.states(claims)
+        assertEquals(2, states["Succeeded"])
+        assertEquals(1, states["Unknown"])
+        assertNull(states["Failed"])
+    }
+
+    @Test
+    fun noClaimsHaveNoStates() {
+        assertTrue(BuyerModel.states(emptyList()).isEmpty())
+    }
 }

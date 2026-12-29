@@ -733,6 +733,14 @@ class ExitsActivity : AppCompatActivity() {
                 chosen?.let { startActivity(ShopActivity.intent(this@ExitsActivity, it.npub, ShopActivity.DEFAULT_PORT, CS.exitLabel(it))) }
             }
         }
+        // The TollGate buyer journey for the same exit: its terms with the
+        // safety gate's day cap, quarantine and reconciliation.
+        findViewById<MaterialButton>(R.id.exit_buyer).apply {
+            visibility = if (chosen == null) View.GONE else View.VISIBLE
+            setOnClickListener {
+                chosen?.let { startActivity(BuyerActivity.intent(this@ExitsActivity, it.npub, ShopActivity.DEFAULT_PORT, CS.exitLabel(it))) }
+            }
+        }
         // An exit removed above can be added again from the list below.
         if (foundJson != null) renderFound()
     }
