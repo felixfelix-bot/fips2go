@@ -33,6 +33,12 @@
     <string name="buyer_grant_you">این تلفن در آن است.</string>
     <string name="buyer_grant_not_you">این تلفن در آن نیست: اضافه‌اش کنید، یا روی دستگاه دیگری به کارش ببرید.</string>
     <string name="buyer_use_exit">روی این تلفن به کار ببر</string>
+    <!-- Button: puts this phone into the package the exit granted, then makes
+         this exit the phone's route. -->
+    <string name="buyer_join_then_use">Put this phone in, then use it here</string>
+    <!-- Status line: this phone could not be put into the package the exit
+         granted. %1$s: the reason, in English (from the app's network code). -->
+    <string name="buyer_join_failed">This phone could not be put into it: %1$s</string>
     <string name="buyer_claims_header">خریدهایی که دروازه نگه می‌دارد</string>
     <string name="buyer_claim_line">%1$s · %2$s · %3$d sat</string>
     <string name="buyer_claim_quarantined">%1$s · %2$d sat · از %3$s نامعلوم</string>
