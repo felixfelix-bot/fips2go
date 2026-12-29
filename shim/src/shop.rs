@@ -42,7 +42,7 @@ use fips_exit_proto as proto;
 use serde_json::{Value, json};
 
 use crate::tokens;
-use crate::tollgate::{mint_set, ClaimState, Intent, MintPolicy, Protocol, TollgatePolicy};
+use crate::tollgate::{mint_set, ClaimState, Intent, TollgatePolicy};
 
 /// The terms' format this app knows.
 const TERMS: u64 = 1;
@@ -268,7 +268,10 @@ impl Gate {
             };
         }
         let intent = Intent {
-            protocol: Protocol::Fips,
+            // The policy's own namespace, not a constant: a policy built for
+            // Tollgate holds its claims under a tollgate id, and one built
+            // for fips under a fips id (ADR §2).
+            protocol: policy.protocol(),
             identity: identity.to_string(),
             mint: mints,
             package: package.to_string(),
@@ -1034,10 +1037,11 @@ impl Shop<'_> {
         if let Some(change) = change.filter(|_| token.is_some()) {
             order["change"] = change.clone();
         }
-        // The gate first, before anything is asked of the exit and before
-        // any token is asked for: what the policy refuses is never sent, and
-        // nothing is kept of it. What the policy kept before is read back
-        // here, since a screen's call is a process of its own.
+        // The gate is consulted after the exit's terms are read and the
+        // price is checked, and before the order is made, the token asked
+        // for or sent: what the policy refuses is never sent, and nothing is
+        // kept of it. What the policy kept before is read back here, since
+        // a screen's call is a process of its own.
         let gate = match &token {
             Some(token) => {
                 let mut policy = self.policy.borrow_mut();
@@ -1697,6 +1701,7 @@ fn token_of(token: &str) -> Result<String, Stop> {
 pub(crate) mod tests {
     use super::*;
     use crate::tollgate::DEFAULT_DAILY_LIMIT_SAT;
+    use crate::tollgate::{MintPolicy, Protocol};
     use std::cell::RefCell;
     use std::collections::VecDeque;
 
@@ -2902,14 +2907,41 @@ pub(crate) mod tests {
         .unwrap_err();
         assert!(stop.waiting);
         assert!(crate::tokens::waits(&Kept::at(&at, NPUB).reports()[0]));
-        // Sent again, as the wallet does, once the period's keys changed:
-        // its tokens refused, the token untouched, and what was kept goes.
+        // Sent again, as the wallet does: the token whose end was not known
+        // is quarantined, and the policy refuses to send it again by itself.
+        // Nothing is asked of the exit beyond its terms.
+        let exit = Exit::new(vec![ok(200, terms_with_tokens())]);
+        let ask = |m: &str, p: &str, b: Option<&Value>| exit.ask(m, p, b);
+        let stop = shop_at(&at, &ask, relays_with_tokens(), 1, |shop| {
+            shop.buy("1gb", "cashu", Some("cashuBexample"), false, Shown::Again)
+        })
+        .unwrap_err();
+        assert!(stop.waiting && stop.said.contains("not known"), "{}", stop.said);
+        assert_eq!(
+            exit.paths(),
+            ["GET /v1/terms".to_string()],
+            "an order was sent for a quarantined token"
+        );
+        // Reconciled by hand, it is a purchase again: sent again as the
+        // wallet does, once the period's keys changed, its tokens refused,
+        // the token untouched, and what was kept goes.
         let exit = Exit::new(vec![
             ok(200, terms_with_tokens()),
             ok(409, json!({ "error": "not the token keys of this period", "code": "token-keys" })),
         ]);
         let ask = |m: &str, p: &str, b: Option<&Value>| exit.ask(m, p, b);
         let stop = shop_at(&at, &ask, relays_with_tokens(), 1, |shop| {
+            let mut policy = shop.policy.borrow_mut();
+            assert!(shop.kept.load_policy(&mut policy), "the decision is kept");
+            let id = policy
+                .claim_id_by_proof(
+                    "https://mint.example.org",
+                    &crate::tokens::token_id("cashuBexample"),
+                )
+                .expect("the quarantined claim is held");
+            policy.reconcile(&id, false).expect("reconciled by hand");
+            shop.kept.keep_policy(&policy).expect("the decision is kept");
+            drop(policy);
             shop.buy("1gb", "cashu", Some("cashuBexample"), false, Shown::Again)
         })
         .unwrap_err();
@@ -3057,6 +3089,97 @@ pub(crate) mod tests {
         assert_eq!(claim.state, ClaimState::Succeeded);
         assert_eq!(policy.budget().reserved_sat, 0);
         assert_eq!(policy.budget().spent_sat, 1500);
+    }
+
+    /// The claim the seam makes is held in the namespace the policy was built
+    /// for, not in a fixed one: a policy for Tollgate holds a tollgate claim
+    /// even where the exit's npub is the fips one (ADR §2).
+    #[test]
+    fn a_claim_at_the_seam_is_held_in_the_policys_own_namespace() {
+        let at = dir("gate-namespace");
+        let ask = |m: &str, p: &str, _b: Option<&Value>| match (m, p) {
+            ("GET", "/v1/terms") => ok(200, terms()),
+            ("POST", "/v1/orders") => ok(200, bought_answer()),
+            _ => panic!("asked {m} {p}"),
+        };
+        let policy = shop_with_policy(
+            &at,
+            &ask,
+            TollgatePolicy::new(
+                Protocol::Tollgate,
+                NPUB,
+                MintPolicy::AllowList(vec!["https://mint.example.org".into()]),
+                DEFAULT_DAILY_LIMIT_SAT,
+            ),
+            |shop| {
+                shop.buy("1gb", "cashu", Some("cashuBexample"), false, GB).unwrap();
+                shop.policy.borrow().state_json()
+            },
+        );
+        let mut back = TollgatePolicy::new(
+            Protocol::Tollgate,
+            NPUB,
+            MintPolicy::AllowList(vec!["https://mint.example.org".into()]),
+            DEFAULT_DAILY_LIMIT_SAT,
+        );
+        assert!(back.load_state(&policy));
+        let proof = crate::tokens::token_id("cashuBexample");
+        let id = back
+            .claim_id_by_proof("https://mint.example.org", &proof)
+            .expect("the claim is held");
+        assert!(
+            id.starts_with("Tollgate:"),
+            "the claim is held in the policy's own namespace: {id}"
+        );
+        assert_eq!(back.claim(&id).map(|c| c.intent.protocol), Some(Protocol::Tollgate));
+    }
+
+    /// What the seam decided is kept for the exit and read back by the next
+    /// run, which is a process of its own: the same token is not decided
+    /// again, and its claim is still known.
+    #[test]
+    fn what_the_seam_decided_is_read_back_by_the_next_run() {
+        let at = dir("gate-kept");
+        let ask = |m: &str, p: &str, _b: Option<&Value>| match (m, p) {
+            ("GET", "/v1/terms") => ok(200, terms()),
+            ("POST", "/v1/orders") => ok(200, bought_answer()),
+            _ => panic!("asked {m} {p}"),
+        };
+        shop_with_policy(&at, &ask, policy_for(DEFAULT_DAILY_LIMIT_SAT), |shop| {
+            shop.buy("1gb", "cashu", Some("cashuBexample"), false, GB).unwrap();
+        });
+        // A fresh shop over the same directory, as a screen's call is.
+        let exit = Exit::new(vec![ok(200, terms())]);
+        let ask = |m: &str, p: &str, b: Option<&Value>| exit.ask(m, p, b);
+        shop_with_policy(&at, &ask, policy_for(DEFAULT_DAILY_LIMIT_SAT), |shop| {
+            let mut policy = shop.policy.borrow_mut();
+            assert!(shop.kept.load_policy(&mut policy), "the decision is kept");
+            let proof = crate::tokens::token_id("cashuBexample");
+            let claim = policy
+                .claim_by_proof("https://mint.example.org", &proof)
+                .expect("the claim of the earlier run is still held");
+            assert_eq!(claim.state, ClaimState::Succeeded);
+            assert_eq!(policy.budget().spent_sat, 1500);
+            assert_eq!(policy.budget().reserved_sat, 0);
+            drop(policy);
+            // And sent again, as the wallet does: the claim it was decided
+            // under is reopened, and the purchase is counted once more.
+            let exit = Exit::new(vec![ok(200, terms()), ok(200, bought_answer())]);
+            let ask = |m: &str, p: &str, b: Option<&Value>| exit.ask(m, p, b);
+            shop_with_policy(&at, &ask, policy_for(DEFAULT_DAILY_LIMIT_SAT), |shop| {
+                shop.buy("1gb", "cashu", Some("cashuBexample"), false, Shown::Again)
+                    .unwrap();
+                let policy = shop.policy.borrow();
+                let id = policy
+                    .claim_id_by_proof("https://mint.example.org", &proof)
+                    .expect("the claim is still held");
+                assert_eq!(
+                    policy.claim(&id).map(|c| c.state),
+                    Some(ClaimState::Succeeded),
+                    "the reopened purchase settled"
+                );
+            });
+        });
     }
 
     /// A purchase over the day's cap is refused before the exit is asked

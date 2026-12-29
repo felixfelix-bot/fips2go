@@ -36,7 +36,6 @@ use serde_json::{Value, json};
 
 use crate::shop::{Answer, Failed, Shop, Stop, TRIES, code_of, failed, refusal, text, tokens_shown, waiting};
 use crate::tokens;
-use crate::tollgate::{MintPolicy, Protocol, TollgatePolicy};
 
 /// How long a channel lasts where nothing else is said, in hours: the exit
 /// closes one at half its life, twelve hours at the most.
@@ -1598,6 +1597,7 @@ mod tests {
     use crate::shop::tests::{NOW, PACKAGE, dir, ok, relays_with_tokens, signed_for, terms, terms_with_tokens};
     use crate::shop::{Ask, Kept};
     use crate::tokens::tests::key_of;
+    use crate::tollgate::{MintPolicy, Protocol, TollgatePolicy};
 
     const CHANNEL: &str = "c0ffee0000000000000000000000000000000000000000000000000000000001";
 

@@ -581,6 +581,13 @@ impl TollgatePolicy {
         self.claims.is_empty() && self.last_seen == 0
     }
 
+    /// The protocol namespace this policy decides in: what a caller writing
+    /// an [`Intent`] for it must name, so that the claim id it is held under
+    /// is this namespace's and not another's.
+    pub fn protocol(&self) -> Protocol {
+        self.protocol
+    }
+
     /// Every claim held, oldest first.
     pub fn claims(&self) -> Vec<&Claim> {
         let mut held: Vec<&Claim> = self.claims.values().collect();

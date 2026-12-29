@@ -2,7 +2,7 @@
 
 ## Status
 
-Proposed. Supersedes none. Amended by none.
+Implemented (F2G-3). Supersedes none. Amended by none.
 
 ## Context
 
@@ -254,3 +254,81 @@ The tests cover:
 
 The tests live in `shim/src/tollgate.rs` under `#[cfg(test)]` and use only
 in-memory state. No network, no filesystem, no async runtime required.
+
+## Implementation (F2G-3)
+
+### Where the gate sits
+
+`Shop::buy_giving` in `shim/src/shop.rs` constructs a `Gate` for a token
+purchase **after** the exit's terms are read and the shown price is checked,
+and **before** `plan()` asks the exit for tokens and before
+`buy_with_token()` sends the order. `Gate::reserve` calls
+`TollgatePolicy::reserve`; the outcome of `buy_with_token` then drives
+`Gate::settled` (success), `Gate::ambiguous` (waiting / unknown) or
+`Gate::released` (refused, token untouched). Invoice and on-chain purchases
+hold no claim: the gate is for tokens.
+
+Two consequences of this placement, both deliberate:
+
+- The terms are read before the gate is consulted, because the mint set to
+  check is in the terms. What the gate refuses is never *sent*: no order,
+  no token, nothing kept. The over-cap and disallowed-mint seam tests assert
+  the only request made is `GET /v1/terms`.
+- The existing in-call retransmit loop in `buy_with_token` is unchanged. It
+  resends the **same** token within one `buy` call, which is idempotent on
+  the exit's side (the exit's `under-way` answer). The policy does not
+  prohibit that: a retry inside one purchase is not a new claim. What it
+  prohibits is a **new** purchase call for a proof whose outcome is unknown.
+
+### Proof key: the token digest as surrogate for Y
+
+The app holds a whole token, not its individual proofs, so it cannot name
+one proof's Y value. `Gate` therefore keys claims by
+`(canonical_mint_set, sha256(token))` via `crate::tokens::token_id`. The
+token digest is the durable surrogate for the Y values inside the token;
+`Intent.y` carries it. `canonical_mint` lower-cases scheme and authority and
+strips trailing slashes, so two spellings of one mint are one mint to both
+the allowlist and the claim store; `mint_set` canonicalizes, sorts and
+deduplicates a set of mints.
+
+### Namespaces
+
+`Gate::reserve` writes the intent with `policy.protocol()`, not a constant,
+so a policy built for `Protocol::Tollgate` holds its claims under a
+tollgate claim id. Claim ids are `Protocol:identity:mint:y`. The proof index
+is keyed by `(mint, y)` alone; namespace separation is enforced by the claim
+id, which the F2G-2 tests pin.
+
+### Persistence: reuse of the wallet's kept store
+
+The policy does not open a second store. Its state is serialized by
+`TollgatePolicy::state_json` and kept inside the **existing** `Kept` record
+for the exit (`Kept::keep_policy` / `Kept::load_policy`, `shim/src/shop.rs`),
+as a `policy` JSON string next to the wallet's `orders`, `keys` and
+`reports`. A screen's call is a process of its own, so a fresh `Shop` loads
+the kept policy once when it is still `is_fresh()` (no claims and no clock),
+and writes it back after each purchase.
+
+### Migration compatibility
+
+The `policy` key is additive. Reading a `Kept` file written before this
+change yields no `policy` key, `load_policy` returns `false`, and the policy
+stays fresh — an upgrade does not disturb any existing orders, keys, reports
+or the wallet's own `wallet-out.json`. Conversely a `policy` key is ignored
+by older code, which reads only the keys it knows. `load_state` returns
+`false` on unparseable state and changes nothing, so a corrupt policy record
+does not silently empty the claim store: the caller buys on the state it has
+rather than on a guess.
+
+### Known limits
+
+- `reconcile()` is a pure-Rust API on `TollgatePolicy`; there is no user
+  screen for it yet (F2G-4). Until then a quarantined token stays
+  quarantined, which is the fail-closed default.
+- `MintPolicy::Any` is what `engine.rs` constructs today. The allowlist
+  contract is implemented and tested at the seam (`policy_for` in
+  `shop.rs` tests); wiring a configured allowlist into the engine is a
+  product decision for F2G-4.
+- The daily budget is per `(namespace, day)` with
+  `DEFAULT_DAILY_LIMIT_SAT = 100_000`, the wallet's own `CAP_SAT`.
+
