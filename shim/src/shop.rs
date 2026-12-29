@@ -1678,6 +1678,37 @@ impl Shop<'_> {
         }
         Ok(json!({ "left": answer.body["left"].as_str().map(|id| proto::tidy(id, 20)) }))
     }
+
+    /// What the policy decided for this exit, as a screen shows it: the
+    /// day's cap and what is left of it, and every claim held
+    /// ([`TollgatePolicy::summary`]). What the policy kept before is read
+    /// back here, since a screen's call is a process of its own.
+    pub fn policy(&self) -> Result<Value, Stop> {
+        let mut policy = self.policy.borrow_mut();
+        if policy.is_fresh() {
+            let _ = self.kept.load_policy(&mut policy);
+        }
+        Ok(policy.summary())
+    }
+
+    /// Say what became of a purchase whose outcome was not known: `sat` was
+    /// spent at the exit (`succeeded`), or it was not and the token is free
+    /// again. Only a claim in quarantine moves ([`TollgatePolicy::reconcile`]);
+    /// anything else is refused, and nothing is sent to the exit. The
+    /// decision is kept, so the next run reads it back.
+    pub fn reconcile(&self, claim_id: &str, succeeded: bool) -> Result<Value, Stop> {
+        let mut policy = self.policy.borrow_mut();
+        if policy.is_fresh() {
+            let _ = self.kept.load_policy(&mut policy);
+        }
+        policy
+            .reconcile(claim_id, succeeded)
+            .map_err(|why| failed(why.to_string()))?;
+        self.kept
+            .keep_policy(&policy)
+            .map_err(|why| failed(format!("the decision could not be kept: {why}")))?;
+        Ok(policy.summary())
+    }
 }
 
 /// A token as it is sent: one word that begins as one does, and no longer
@@ -3317,5 +3348,173 @@ pub(crate) mod tests {
         assert!(back.claims().is_empty());
         assert_eq!(back.budget().reserved_sat, 0);
         assert_eq!(back.budget().spent_sat, 0);
+    }
+
+    // ---- the buyer's view of the policy at the seam -------------------------
+
+    /// The policy action shows the day's cap and what is left of it, and
+    /// every claim held, without asking the exit anything: a screen can show
+    /// the budget before it can reach the exit at all.
+    #[test]
+    fn the_policy_action_shows_the_budget_and_the_claims() {
+        let at = dir("buyer-policy");
+        let exit = Exit::new(vec![ok(200, terms()), ok(200, bought_answer())]);
+        let ask = |m: &str, p: &str, b: Option<&Value>| exit.ask(m, p, b);
+        shop_with_policy(&at, &ask, policy_for(DEFAULT_DAILY_LIMIT_SAT), |shop| {
+            let fresh = shop.policy().unwrap();
+            assert_eq!(fresh["limit_sat"], DEFAULT_DAILY_LIMIT_SAT);
+            assert_eq!(fresh["available_sat"], DEFAULT_DAILY_LIMIT_SAT);
+            assert_eq!(fresh["protocol"], "Fips");
+            assert_eq!(fresh["channels"], false);
+            assert!(fresh["claims"].as_array().unwrap().is_empty());
+
+            shop.buy("1gb", "cashu", Some("cashuBexample"), false, GB).unwrap();
+            let after = shop.policy().unwrap();
+            assert_eq!(after["spent_sat"], 1500);
+            assert_eq!(after["available_sat"], DEFAULT_DAILY_LIMIT_SAT - 1500);
+            assert_eq!(after["quarantined"], 0);
+            let claims = after["claims"].as_array().unwrap();
+            assert_eq!(claims.len(), 1);
+            assert_eq!(claims[0]["state"], "Succeeded");
+            assert_eq!(claims[0]["package"], "1gb");
+            assert_eq!(claims[0]["sat"], 1500);
+            assert_eq!(claims[0]["mint"], "https://mint.example.org");
+        });
+        // Only the terms and the one order were asked of the exit.
+        assert_eq!(exit.paths(), ["GET /v1/terms".to_string(), "POST /v1/orders".to_string()]);
+    }
+
+    /// The policy action reads back what an earlier run decided, as a
+    /// screen's call is a process of its own: the budget is not shown as
+    /// untouched by a run that spent it.
+    #[test]
+    fn the_policy_action_reads_back_what_was_kept() {
+        let at = dir("buyer-policy-kept");
+        let exit = Exit::new(vec![ok(200, terms()), ok(200, bought_answer())]);
+        let ask = |m: &str, p: &str, b: Option<&Value>| exit.ask(m, p, b);
+        shop_with_policy(&at, &ask, policy_for(DEFAULT_DAILY_LIMIT_SAT), |shop| {
+            shop.buy("1gb", "cashu", Some("cashuBexample"), false, GB).unwrap();
+        });
+        // A fresh shop over the same directory: nothing bought here.
+        let exit = Exit::new(Vec::new());
+        let ask = |m: &str, p: &str, b: Option<&Value>| exit.ask(m, p, b);
+        shop_with_policy(&at, &ask, policy_for(DEFAULT_DAILY_LIMIT_SAT), |shop| {
+            let shown = shop.policy().unwrap();
+            assert_eq!(shown["spent_sat"], 1500);
+            assert_eq!(shown["available_sat"], DEFAULT_DAILY_LIMIT_SAT - 1500);
+            assert_eq!(shown["claims"].as_array().unwrap().len(), 1);
+        });
+        assert!(exit.paths().is_empty(), "the policy was shown without asking the exit");
+    }
+
+    /// A purchase whose outcome is not known stands in the policy, and the
+    /// buyer's screen can see it: the quarantine count and the claim's state.
+    #[test]
+    fn a_quarantined_purchase_is_shown_to_the_buyer() {
+        let at = dir("buyer-quarantine");
+        let lost = || Err(Failed::NotKnown("no answer in time".into()));
+        let exit = Exit::new(vec![ok(200, terms()), lost(), lost(), lost(), lost()]);
+        let ask = |m: &str, p: &str, b: Option<&Value>| exit.ask(m, p, b);
+        let shown = shop_with_policy(&at, &ask, policy_for(DEFAULT_DAILY_LIMIT_SAT), |shop| {
+            let stop = shop
+                .buy("1gb", "cashu", Some("cashuBexample"), false, GB)
+                .unwrap_err();
+            assert!(stop.waiting, "{}", stop.said);
+            shop.policy().unwrap()
+        });
+        assert_eq!(shown["quarantined"], 1);
+        assert_eq!(shown["spent_sat"], 1500, "unresolved exposure counts as spent");
+        assert_eq!(shown["available_sat"], DEFAULT_DAILY_LIMIT_SAT - 1500);
+        let claims = shown["claims"].as_array().unwrap();
+        assert_eq!(claims.len(), 1);
+        assert_eq!(claims[0]["state"], "Unknown");
+    }
+
+    /// Saying a quarantined purchase did arrive settles it: the quarantine
+    /// count falls, the sat stays spent, and the decision is kept.
+    #[test]
+    fn reconciling_a_purchase_as_arrived_settles_it() {
+        let at = dir("buyer-reconcile-arrived");
+        let lost = || Err(Failed::NotKnown("no answer in time".into()));
+        let exit = Exit::new(vec![ok(200, terms()), lost(), lost(), lost(), lost()]);
+        let ask = |m: &str, p: &str, b: Option<&Value>| exit.ask(m, p, b);
+        let (id, shown) = shop_with_policy(&at, &ask, policy_for(DEFAULT_DAILY_LIMIT_SAT), |shop| {
+            shop.buy("1gb", "cashu", Some("cashuBexample"), false, GB)
+                .unwrap_err();
+            let shown = shop.policy().unwrap();
+            let id = shown["claims"][0]["id"].as_str().unwrap().to_string();
+            let after = shop.reconcile(&id, true).unwrap();
+            (id, after)
+        });
+        assert_eq!(shown["quarantined"], 0);
+        assert_eq!(shown["claims"][0]["state"], "Succeeded");
+        assert_eq!(shown["spent_sat"], 1500, "the sat was spent after all");
+        // Kept: a fresh shop reads the settled claim back.
+        let exit = Exit::new(Vec::new());
+        let ask = |m: &str, p: &str, b: Option<&Value>| exit.ask(m, p, b);
+        shop_with_policy(&at, &ask, policy_for(DEFAULT_DAILY_LIMIT_SAT), |shop| {
+            let back = shop.policy().unwrap();
+            assert_eq!(back["quarantined"], 0);
+            assert_eq!(back["claims"][0]["state"], "Succeeded");
+            assert_eq!(back["claims"][0]["id"], id.as_str());
+        });
+        assert!(exit.paths().is_empty(), "reconciling asks the exit nothing");
+    }
+
+    /// Saying a quarantined purchase did not arrive frees its sat: the day's
+    /// budget goes back, and the claim is Failed rather than Unknown.
+    #[test]
+    fn reconciling_a_purchase_as_not_arrived_frees_its_sat() {
+        let at = dir("buyer-reconcile-lost");
+        let lost = || Err(Failed::NotKnown("no answer in time".into()));
+        let exit = Exit::new(vec![ok(200, terms()), lost(), lost(), lost(), lost()]);
+        let ask = |m: &str, p: &str, b: Option<&Value>| exit.ask(m, p, b);
+        let shown = shop_with_policy(&at, &ask, policy_for(DEFAULT_DAILY_LIMIT_SAT), |shop| {
+            shop.buy("1gb", "cashu", Some("cashuBexample"), false, GB)
+                .unwrap_err();
+            let id = shop.policy().unwrap()["claims"][0]["id"].as_str().unwrap().to_string();
+            shop.reconcile(&id, false).unwrap()
+        });
+        assert_eq!(shown["quarantined"], 0);
+        assert_eq!(shown["claims"][0]["state"], "Failed");
+        assert_eq!(shown["spent_sat"], 0, "the sat was not spent after all");
+        assert_eq!(shown["reserved_sat"], 0);
+        assert_eq!(shown["available_sat"], DEFAULT_DAILY_LIMIT_SAT);
+    }
+
+    /// Only a purchase whose outcome is not known is reconciled: one that
+    /// already settled is refused, and its state does not move.
+    #[test]
+    fn reconciling_a_settled_purchase_is_refused() {
+        let at = dir("buyer-reconcile-settled");
+        let exit = Exit::new(vec![ok(200, terms()), ok(200, bought_answer())]);
+        let ask = |m: &str, p: &str, b: Option<&Value>| exit.ask(m, p, b);
+        shop_with_policy(&at, &ask, policy_for(DEFAULT_DAILY_LIMIT_SAT), |shop| {
+            shop.buy("1gb", "cashu", Some("cashuBexample"), false, GB).unwrap();
+            let id = shop.policy().unwrap()["claims"][0]["id"].as_str().unwrap().to_string();
+            let stop = shop.reconcile(&id, false).unwrap_err();
+            assert!(!stop.waiting, "{}", stop.said);
+            assert!(stop.said.contains("cannot become"), "{}", stop.said);
+            // And nothing moved: it is still the purchase that arrived.
+            let after = shop.policy().unwrap();
+            assert_eq!(after["claims"][0]["state"], "Succeeded");
+            assert_eq!(after["spent_sat"], 1500);
+        });
+    }
+
+    /// Reconciling a claim that is not held is refused, with words a screen
+    /// can show: a name that was never reserved decides nothing.
+    #[test]
+    fn reconciling_a_claim_that_is_not_held_is_refused() {
+        let at = dir("buyer-reconcile-unknown-id");
+        let exit = Exit::new(Vec::new());
+        let ask = |m: &str, p: &str, b: Option<&Value>| exit.ask(m, p, b);
+        shop_with_policy(&at, &ask, policy_for(DEFAULT_DAILY_LIMIT_SAT), |shop| {
+            let stop = shop.reconcile("Fips:npub1exit:https://mint.example.org:nope", true)
+                .unwrap_err();
+            assert!(!stop.waiting, "{}", stop.said);
+            assert!(stop.said.contains("no such claim"), "{}", stop.said);
+        });
+        assert!(exit.paths().is_empty(), "nothing is asked of the exit");
     }
 }

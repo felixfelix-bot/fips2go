@@ -8,6 +8,8 @@
 
 use std::collections::HashMap;
 
+use serde_json::{Value, json};
+
 /// The daily budget a namespace gets when the caller names none: the
 /// wallet's own cap ([`crate::wallet::CAP_SAT`] where the wallet is built
 /// in). A day is the longest a hot wallet's exposure may go unexamined.
@@ -606,11 +608,56 @@ impl TollgatePolicy {
         })
     }
 
+    /// What the buyer is shown of this namespace's policy: the day's cap and
+    /// what is left of it, and every claim held, oldest first. A snapshot
+    /// for a screen; it decides nothing ([`TollgatePolicy::summary`] is
+    /// `&self`).
+    ///
+    /// `available_sat` is what [`Budget::available_sat`] says: what is spent
+    /// and what is held for a purchase not yet decided both count, so a
+    /// purchase whose outcome is not known does not quietly free its sat.
+    /// `quarantined` is how many claims are in [`ClaimState::Unknown`]: the
+    /// ones a buyer has to reconcile by hand, since nothing here retries
+    /// them. `channels` is [`TollgatePolicy::channel_permitted`], always
+    /// false today: the screen says so rather than offering a way that is
+    /// refused.
+    pub fn summary(&self) -> Value {
+        let budget = self.budget();
+        let claims: Vec<Value> = self
+            .claims()
+            .into_iter()
+            .map(|claim| {
+                json!({
+                    "id": self.claim_id(&claim.intent.mint, &claim.intent.y),
+                    "state": format!("{:?}", claim.state),
+                    "package": claim.intent.package,
+                    "sat": claim.intent.sat,
+                    "mint": claim.intent.mint,
+                    "at": claim.updated_at,
+                })
+            })
+            .collect();
+        let quarantined = self
+            .claims
+            .values()
+            .filter(|claim| claim.state.is_quarantined())
+            .count();
+        json!({
+            "protocol": format!("{:?}", self.protocol),
+            "limit_sat": budget.daily_limit_sat,
+            "reserved_sat": budget.reserved_sat,
+            "spent_sat": budget.spent_sat,
+            "available_sat": budget.available_sat(),
+            "quarantined": quarantined,
+            "channels": self.channel_permitted(),
+            "claims": claims,
+        })
+    }
+
     /// Whether a channel purchase is permitted (always false for now).
     pub fn channel_permitted(&self) -> bool {
         false
     }
-
     /// Refuse a purchase made by channel, with the reason.
     pub fn refuse_channel(&self) -> Result<(), PolicyError> {
         Err(PolicyError::ChannelNotPermitted)
@@ -641,14 +688,24 @@ impl TollgatePolicy {
     /// policy's own namespace, allowlist and limit. Returns whether the
     /// state could be read: where it could not, nothing is changed, and the
     /// caller buys on the state it has rather than on a guess.
+    ///
+    /// Only claims of this namespace are adopted: a claim's id carries the
+    /// protocol and identity it was made under, and one made under another
+    /// namespace is not this policy's to decide — nor to show to its buyer.
     pub fn load_state(&mut self, json: &str) -> bool {
         let Ok(state) = serde_json::from_str::<State>(json) else {
             return false;
         };
-        self.claims = state.claims;
+        let mine = format!("{:?}:{}:", self.protocol, self.identity);
+        self.claims = state
+            .claims
+            .into_iter()
+            .filter(|(id, _)| id.starts_with(&mine))
+            .collect();
         self.proof_index = state
             .proof_index
             .into_iter()
+            .filter(|(_, _, id)| id.starts_with(&mine))
             .map(|(mint, y, id)| ((mint, y), id))
             .collect();
         self.budgets = state.budgets;
@@ -1032,5 +1089,109 @@ mod tests {
         let _id = p.reserve(&intent()).unwrap();
         let _ = p.expire(1_800_000_000 + 3600);
         assert_eq!(p.budget().reserved_sat, 0);
+    }
+
+    // --- the buyer's view of the policy ---------------------------------------
+
+    /// A fresh policy's summary shows the whole day left to spend, no claim
+    /// held, and channels closed: what the buyer screen shows before anything
+    /// is bought.
+    #[test]
+    fn a_summary_of_a_fresh_policy_shows_the_whole_day() {
+        let s = policy().summary();
+        assert_eq!(s["protocol"], "Fips");
+        assert_eq!(s["limit_sat"], 10_000);
+        assert_eq!(s["reserved_sat"], 0);
+        assert_eq!(s["spent_sat"], 0);
+        assert_eq!(s["available_sat"], 10_000);
+        assert_eq!(s["quarantined"], 0);
+        assert_eq!(s["channels"], false);
+        assert!(s["claims"].as_array().unwrap().is_empty());
+    }
+
+    /// What is spent and what is held for a purchase not yet decided are both
+    /// in it: the buyer sees the cap that is really left, not the nominal one.
+    #[test]
+    fn a_summary_counts_spent_and_unresolved_exposure() {
+        let mut p = policy();
+        let first = p.reserve(&intent()).unwrap();
+        p.mark_sent(&first).unwrap();
+        p.mark_succeeded(&first).unwrap();
+        let mut second = intent();
+        second.y = "y-second".into();
+        let held = p.reserve(&second).unwrap();
+        p.mark_sent(&held).unwrap();
+        let s = p.summary();
+        assert_eq!(s["spent_sat"], 1500);
+        assert_eq!(s["reserved_sat"], 1500);
+        assert_eq!(s["available_sat"], 7_000);
+        assert_eq!(s["claims"].as_array().unwrap().len(), 2);
+    }
+
+    /// Every claim is named, with what it bought and where it stands, and the
+    /// ones whose outcome is not known are counted: what the buyer reconciles
+    /// from.
+    #[test]
+    fn a_summary_names_every_claim_and_counts_the_quarantined() {
+        let mut p = policy();
+        let done = p.reserve(&intent()).unwrap();
+        p.mark_sent(&done).unwrap();
+        p.mark_succeeded(&done).unwrap();
+        let mut lost = intent();
+        lost.y = "y-lost".into();
+        lost.sat = 500;
+        let unknown = p.reserve(&lost).unwrap();
+        p.mark_sent(&unknown).unwrap();
+        p.mark_unknown(&unknown).unwrap();
+        let s = p.summary();
+        let claims = s["claims"].as_array().unwrap();
+        assert_eq!(claims.len(), 2);
+        let by_id: std::collections::HashMap<&str, &serde_json::Value> = claims
+            .iter()
+            .map(|c| (c["id"].as_str().unwrap(), c))
+            .collect();
+        let done_shown = by_id[done.as_str()];
+        assert_eq!(done_shown["state"], "Succeeded");
+        assert_eq!(done_shown["package"], "1gb");
+        assert_eq!(done_shown["sat"], 1500);
+        assert_eq!(done_shown["mint"], "https://mint.example.org");
+        assert!(done_shown["at"].as_u64().unwrap() > 0);
+        let unknown_shown = by_id[unknown.as_str()];
+        assert_eq!(unknown_shown["state"], "Unknown");
+        assert_eq!(unknown_shown["sat"], 500);
+        assert_eq!(s["quarantined"], 1);
+    }
+
+    /// The summary is a snapshot: reading it changes nothing the policy will
+    /// decide later.
+    #[test]
+    fn reading_a_summary_decides_nothing() {
+        let mut p = policy();
+        let _ = p.summary();
+        assert!(p.is_fresh(), "a summary left the policy decided");
+        let id = p.reserve(&intent()).unwrap();
+        assert_eq!(p.claim(&id).unwrap().state, ClaimState::Reserved);
+    }
+
+    /// A claim that is not the buyer's namespace is not in this summary: two
+    /// policies over one file never show each other's purchases.
+    #[test]
+    fn a_summary_holds_only_its_own_namespace() {
+        let mut mine = policy();
+        let id = mine.reserve(&intent()).unwrap();
+        let mut theirs = TollgatePolicy::new(
+            Protocol::Tollgate,
+            "npub1other",
+            MintPolicy::AllowList(vec!["https://mint.example.org".into()]),
+            10_000,
+        );
+        assert!(theirs.load_state(&mine.state_json()));
+        assert!(
+            theirs.summary()["claims"].as_array().unwrap().is_empty(),
+            "another namespace's claim is not shown here"
+        );
+        assert_eq!(theirs.summary()["quarantined"], 0);
+        assert_eq!(mine.summary()["claims"].as_array().unwrap().len(), 1);
+        let _ = id;
     }
 }

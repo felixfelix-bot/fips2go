@@ -1448,6 +1448,12 @@ pub fn shop_json(
             shop.mint_keys().map(|keys| serde_json::json!({ "keys": keys, "online": online }))
         }
         "order" => shop.order(&string("order"), params["waited"].as_bool() == Some(true)),
+        // What the policy gate decided for this exit, as the buyer's screen
+        // shows it: the day's cap and what is left of it, every claim held.
+        "policy" => shop.policy(),
+        // The buyer's word on a purchase whose outcome was not known: `sat`
+        // was spent (true) or not (false). Only a quarantined claim moves.
+        "reconcile" => shop.reconcile(&string("claim"), params["succeeded"].as_bool() == Some(true)),
         "new_key" => shop
             .new_key(&string("order"))
             .map(|key| serde_json::json!({ "key": key })),
