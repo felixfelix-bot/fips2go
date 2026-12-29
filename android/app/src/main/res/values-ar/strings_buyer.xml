@@ -1,0 +1,61 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Arabic translation of values/strings_buyer.xml, made by machine.
+     Corrections are welcome: https://github.com/fr34aky/fips2go -->
+<resources>
+
+    <string name="buyer_back">رجوع</string>
+    <string name="buyer_title">الشراء من هذا المخرج</string>
+    <string name="buyer_budget_header">أين هذا الهاتف اليوم</string>
+    <string name="buyer_budget_left">بقي %1$s sat اليوم</string>
+    <string name="buyer_budget_detail">من %1$s sat يوميًا · %2$s محجوز · %3$s منفَق</string>
+    <plurals name="buyer_budget_quarantined">
+        <item quantity="zero">لا شراء ينتظر كلمتك.</item>
+        <item quantity="one">شراء واحد ينتظر كلمتك: المال لا يتحرك من تلقاء نفسه.</item>
+        <item quantity="two">شراءان ينتظران كلمتك: المال لا يتحرك من تلقاء نفسه.</item>
+        <item quantity="few">%d مشتريات تنتظر كلمتك: المال لا يتحرك من تلقاء نفسه.</item>
+        <item quantity="many">%d شراءً ينتظر كلمتك: المال لا يتحرك من تلقاء نفسه.</item>
+        <item quantity="other">%d شراءً ينتظر كلمتك: المال لا يتحرك من تلقاء نفسه.</item>
+    </plurals>
+    <string name="buyer_budget_channels_off">الدفع عبر قناة غير معروض. يُفحص كل شراء مقابل السقف اليومي قبل إرساله: هذا التطبيق لا ينفق أبدًا أكثر مما تسمح به.</string>
+    <string name="buyer_choose_header">اختر حزمة</string>
+    <string name="buyer_left_after">يبقى %1$s sat بعدها</string>
+    <string name="buyer_over_cap">فوق سقف اليوم: بقي %1$s sat</string>
+    <string name="buyer_decision_ok">%1$s مقابل %2$s، %3$s sat: تحت سقف اليوم</string>
+    <string name="buyer_decision_over_cap">هذه الحزمة تكلف %1$d sat وبقي اليوم %2$d sat: ستتجاوز السقف، فلا تُرسل.</string>
+    <string name="buyer_decision_paused">المخرج متوقف مؤقتًا: لا يبيع شيئًا الآن، فلا يُرسل شيء.</string>
+    <string name="buyer_decision_no_such">المخرج لا يبيع %1$s.</string>
+    <string name="buyer_buy">اشترِها</string>
+    <string name="buyer_buy_note">تُفحص مقابل السقف اليومي قبل الإرسال. تُدفع من محفظتك أنت، لا من تلقاء نفسها أبدًا.</string>
+    <string name="buyer_buying">يُرسل الشراء…</string>
+    <string name="buyer_bought">دُفع: وصل %1$d sat إلى المخرج.</string>
+    <string name="buyer_buy_unknown">النتيجة غير معروفة: %1$s. %2$s</string>
+    <string name="buyer_buy_unknown_quarantine">تبقى في الحجر: قل أدناه إن كان المال قد أُنفق، ولن يُعاد المحاولة تلقائيًا.</string>
+    <string name="buyer_buy_refused">رفضه المخرج: %1$s</string>
+    <string name="buyer_grant_header">ما منحه المخرج</string>
+    <string name="buyer_grant_line">الحزمة %1$s: %2$s، بقي %3$s، حتى %4$s</string>
+    <string name="buyer_grant_line_open">الحزمة %1$s: %2$s، بقي %3$s</string>
+    <string name="buyer_grant_you">هذا الهاتف فيها.</string>
+    <string name="buyer_grant_not_you">هذا الهاتف ليس فيها: أضفه إليها، أو استخدمها على جهاز آخر.</string>
+    <string name="buyer_use_exit">استخدمها على هذا الهاتف</string>
+    <!-- Button: puts this phone into the package the exit granted, then makes
+         this exit the phone's route. -->
+    <string name="buyer_join_then_use">Put this phone in, then use it here</string>
+    <!-- Status line: this phone could not be put into the package the exit
+         granted. %1$s: the reason, in English (from the app's network code). -->
+    <string name="buyer_join_failed">This phone could not be put into it: %1$s</string>
+    <string name="buyer_claims_header">المشتريات التي تحتفظ بها البوابة</string>
+    <string name="buyer_claim_line">%1$s · %2$s · %3$d sat</string>
+    <string name="buyer_claim_quarantined">%1$s · %2$d sat · غير معروفة منذ %3$s</string>
+    <string name="buyer_reconcile_spent">أُنفق المال</string>
+    <string name="buyer_reconcile_not_spent">لم يُنفق المال</string>
+    <string name="buyer_reconciled_spent">سُوّي: أُنفق %1$s، والسقف يحسبه.</string>
+    <string name="buyer_reconciled_not_spent">سُوّي: لم يُنفق %1$s، وعادت الـ sat إلى الحرية.</string>
+    <string name="buyer_reconcile_failed">لم تُقبل كلمتك: %1$s</string>
+    <string name="buyer_policy_failed">لم تُسأل البوابة: %1$s</string>
+    <string name="buyer_no_exit">لم يُسمَّ أي مخرج: ارجع واختر واحدًا.</string>
+    <string name="buyer_exit_no_terms">المخرج لا يقول ما يبيعه. لا يُشترى شيء هنا.</string>
+    <string name="buyer_connect_first">اتصل بالشبكة أولًا: يُسأل المخرج والبوابة عبرها.</string>
+    <string name="buyer_asking_exit">يسأل المخرج…</string>
+    <string name="buyer_exit_not_asked">لم يُسأل المخرج: %1$s</string>
+    <string name="buyer_open">الشراء عبر TollGate</string>
+</resources>

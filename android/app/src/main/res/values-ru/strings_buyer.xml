@@ -1,0 +1,59 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Russian translation of values/strings_buyer.xml, made by machine.
+     Corrections are welcome: https://github.com/fr34aky/fips2go -->
+<resources>
+
+    <string name="buyer_back">Назад</string>
+    <string name="buyer_title">Купить у этого выхода</string>
+    <string name="buyer_budget_header">Где этот телефон сегодня</string>
+    <string name="buyer_budget_left">Осталось %1$s sat на сегодня</string>
+    <string name="buyer_budget_detail">Из %1$s sat в день · %2$s зарезервировано · %3$s потрачено</string>
+    <plurals name="buyer_budget_quarantined">
+        <item quantity="one">%d покупка ждёт вашего слова: деньги сами не двигаются.</item>
+        <item quantity="few">%d покупки ждут вашего слова: деньги сами не двигаются.</item>
+        <item quantity="many">%d покупок ждут вашего слова: деньги сами не двигаются.</item>
+        <item quantity="other">%d покупок ждут вашего слова: деньги сами не двигаются.</item>
+    </plurals>
+    <string name="buyer_budget_channels_off">Оплата через канал не предлагается. Каждая покупка проверяется по дневному лимиту перед отправкой: это приложение никогда не тратит больше, чем вы разрешили.</string>
+    <string name="buyer_choose_header">Выберите пакет</string>
+    <string name="buyer_left_after">После неё останется %1$s sat</string>
+    <string name="buyer_over_cap">Сверх сегодняшнего лимита: осталось %1$s sat</string>
+    <string name="buyer_decision_ok">%1$s на %2$s, %3$s sat: в пределах сегодняшнего лимита</string>
+    <string name="buyer_decision_over_cap">Этот пакет стоит %1$d sat, а на сегодня осталось %2$d sat: он выйдет за лимит, поэтому не отправляется.</string>
+    <string name="buyer_decision_paused">Выход на паузе: сейчас он ничего не продаёт, поэтому ничего не отправляется.</string>
+    <string name="buyer_decision_no_such">Выход не продаёт %1$s.</string>
+    <string name="buyer_buy">Купить</string>
+    <string name="buyer_buy_note">Перед отправкой проверяется по дневному лимиту. Оплачивается из вашего кошелька, никогда сам.</string>
+    <string name="buyer_buying">Отправка покупки…</string>
+    <string name="buyer_bought">Оплачено: %1$d sat дошли до выхода.</string>
+    <string name="buyer_buy_unknown">Исход неизвестен: %1$s. %2$s</string>
+    <string name="buyer_buy_unknown_quarantine">Она остаётся в карантине: скажите ниже, были ли потрачены деньги, и ничего не повторится само.</string>
+    <string name="buyer_buy_refused">Выход отказал: %1$s</string>
+    <string name="buyer_grant_header">Что выход предоставил</string>
+    <string name="buyer_grant_line">Пакет %1$s: %2$s, осталось %3$s, до %4$s</string>
+    <string name="buyer_grant_line_open">Пакет %1$s: %2$s, осталось %3$s</string>
+    <string name="buyer_grant_you">Этот телефон в нём.</string>
+    <string name="buyer_grant_not_you">Этот телефон не в нём: добавьте его или используйте на другом устройстве.</string>
+    <string name="buyer_use_exit">Использовать на этом телефоне</string>
+    <!-- Button: puts this phone into the package the exit granted, then makes
+         this exit the phone's route. -->
+    <string name="buyer_join_then_use">Put this phone in, then use it here</string>
+    <!-- Status line: this phone could not be put into the package the exit
+         granted. %1$s: the reason, in English (from the app's network code). -->
+    <string name="buyer_join_failed">This phone could not be put into it: %1$s</string>
+    <string name="buyer_claims_header">Покупки, которые держит шлюз</string>
+    <string name="buyer_claim_line">%1$s · %2$s · %3$d sat</string>
+    <string name="buyer_claim_quarantined">%1$s · %2$d sat · неизвестно с %3$s</string>
+    <string name="buyer_reconcile_spent">Деньги потрачены</string>
+    <string name="buyer_reconcile_not_spent">Деньги не потрачены</string>
+    <string name="buyer_reconciled_spent">Решено: %1$s потрачена, и лимит её учитывает.</string>
+    <string name="buyer_reconciled_not_spent">Решено: %1$s не потрачена, и её sat снова свободны.</string>
+    <string name="buyer_reconcile_failed">Ваше слово не принято: %1$s</string>
+    <string name="buyer_policy_failed">Не удалось спросить шлюз: %1$s</string>
+    <string name="buyer_no_exit">Выход не назван: вернитесь и выберите его.</string>
+    <string name="buyer_exit_no_terms">Выход не говорит, что продаёт. Здесь ничего не покупается.</string>
+    <string name="buyer_connect_first">Сначала подключитесь к сети: выход и шлюз спрашиваются через неё.</string>
+    <string name="buyer_asking_exit">Спрашиваем выход…</string>
+    <string name="buyer_exit_not_asked">Не удалось спросить выход: %1$s</string>
+    <string name="buyer_open">Купить через TollGate</string>
+</resources>

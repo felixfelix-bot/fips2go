@@ -1597,6 +1597,7 @@ mod tests {
     use crate::shop::tests::{NOW, PACKAGE, dir, ok, relays_with_tokens, signed_for, terms, terms_with_tokens};
     use crate::shop::{Ask, Kept};
     use crate::tokens::tests::key_of;
+    use crate::tollgate::{MintPolicy, Protocol, TollgatePolicy};
 
     const CHANNEL: &str = "c0ffee0000000000000000000000000000000000000000000000000000000001";
 
@@ -1619,6 +1620,12 @@ mod tests {
             pace: Duration::ZERO,
             exit: Some(key_of(7)),
             certificates,
+            policy: std::cell::RefCell::new(TollgatePolicy::new(
+                Protocol::Fips,
+                npub,
+                MintPolicy::Any,
+                100_000,
+            )),
         };
         let journal = Journal::at(Some(&at.join("channels").display().to_string()), &|_| None);
         run(&Payer { shop: &shop, journal })

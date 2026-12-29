@@ -1,0 +1,56 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Simplified Chinese translation of values/strings_buyer.xml, made by machine.
+     Corrections are welcome: https://github.com/fr34aky/fips2go -->
+<resources>
+
+    <string name="buyer_back">返回</string>
+    <string name="buyer_title">在这个出口购买</string>
+    <string name="buyer_budget_header">这部手机今天的位置</string>
+    <string name="buyer_budget_left">今天还剩 %1$s sat</string>
+    <string name="buyer_budget_detail">每日 %1$s sat 中 · %2$s 已预留 · %3$s 已花费</string>
+    <plurals name="buyer_budget_quarantined">
+        <item quantity="other">%d 笔购买在等你的答复：钱不会自己动。</item>
+    </plurals>
+    <string name="buyer_budget_channels_off">不提供通过通道付款。每笔购买在送出前都会对照当日上限检查：本应用绝不会花超过你允许的金额。</string>
+    <string name="buyer_choose_header">选择套餐</string>
+    <string name="buyer_left_after">之后还剩 %1$s sat</string>
+    <string name="buyer_over_cap">超过今日上限：还剩 %1$s sat</string>
+    <string name="buyer_decision_ok">%1$s，%2$s，%3$s sat：低于今日上限</string>
+    <string name="buyer_decision_over_cap">这个套餐要 %1$d sat，而今天只剩 %2$d sat：会超过上限，所以不送出。</string>
+    <string name="buyer_decision_paused">出口已暂停：现在什么都不卖，所以什么也不送出。</string>
+    <string name="buyer_decision_no_such">这个出口不卖 %1$s。</string>
+    <string name="buyer_buy">购买</string>
+    <string name="buyer_buy_note">送出前对照当日上限检查。从你自己的钱包支付，绝不自行付款。</string>
+    <string name="buyer_buying">正在送出购买…</string>
+    <string name="buyer_bought">已付款：%1$d sat 到达出口。</string>
+    <string name="buyer_buy_unknown">结果不明：%1$s。%2$s</string>
+    <string name="buyer_buy_unknown_quarantine">它留在隔离中：在下面说明钱是否花了出去，不会有任何自动重试。</string>
+    <string name="buyer_buy_refused">出口拒绝了：%1$s</string>
+    <string name="buyer_grant_header">出口授予的</string>
+    <string name="buyer_grant_line">套餐 %1$s：%2$s，还剩 %3$s，直到 %4$s</string>
+    <string name="buyer_grant_line_open">套餐 %1$s：%2$s，还剩 %3$s</string>
+    <string name="buyer_grant_you">这部手机在里面。</string>
+    <string name="buyer_grant_not_you">这部手机不在里面：把它加进去，或在另一台设备上使用。</string>
+    <string name="buyer_use_exit">在这部手机上使用</string>
+    <!-- Button: puts this phone into the package the exit granted, then makes
+         this exit the phone's route. -->
+    <string name="buyer_join_then_use">Put this phone in, then use it here</string>
+    <!-- Status line: this phone could not be put into the package the exit
+         granted. %1$s: the reason, in English (from the app's network code). -->
+    <string name="buyer_join_failed">This phone could not be put into it: %1$s</string>
+    <string name="buyer_claims_header">网关保留的购买</string>
+    <string name="buyer_claim_line">%1$s · %2$s · %3$d sat</string>
+    <string name="buyer_claim_quarantined">%1$s · %2$d sat · 自 %3$s 起不明</string>
+    <string name="buyer_reconcile_spent">花掉了</string>
+    <string name="buyer_reconcile_not_spent">没花掉</string>
+    <string name="buyer_reconciled_spent">已了结：%1$s 花掉了，上限会计入它。</string>
+    <string name="buyer_reconciled_not_spent">已了结：%1$s 没花掉，它的 sat 又可以用了。</string>
+    <string name="buyer_reconcile_failed">无法接受你的答复：%1$s</string>
+    <string name="buyer_policy_failed">无法询问网关：%1$s</string>
+    <string name="buyer_no_exit">没有指定出口：请返回并选一个。</string>
+    <string name="buyer_exit_no_terms">出口没说它卖什么。这里不买东西。</string>
+    <string name="buyer_connect_first">先连接到网络：出口和网关都通过网络询问。</string>
+    <string name="buyer_asking_exit">正在询问出口…</string>
+    <string name="buyer_exit_not_asked">无法询问出口：%1$s</string>
+    <string name="buyer_open">使用 TollGate 购买</string>
+</resources>

@@ -94,6 +94,12 @@
             android:windowSoftInputMode="adjustResize" />
 
         <activity
+            android:name=".BuyerActivity"
+            android:exported="false"
+            android:label="@string/buyer_title"
+            android:windowSoftInputMode="adjustResize" />
+
+        <activity
             android:name=".WalletActivity"
             android:exported="false"
             android:label="@string/title_wallet"

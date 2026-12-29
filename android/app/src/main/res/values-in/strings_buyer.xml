@@ -1,0 +1,56 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Indonesian translation of values/strings_buyer.xml, made by machine.
+     Corrections are welcome: https://github.com/fr34aky/fips2go -->
+<resources>
+
+    <string name="buyer_back">Kembali</string>
+    <string name="buyer_title">Beli di exit ini</string>
+    <string name="buyer_budget_header">Posisi telepon ini hari ini</string>
+    <string name="buyer_budget_left">%1$s sat tersisa hari ini</string>
+    <string name="buyer_budget_detail">Dari %1$s sat per hari · %2$s dicadangkan · %3$s terpakai</string>
+    <plurals name="buyer_budget_quarantined">
+        <item quantity="other">%d pembelian menunggu jawaban Anda: uang tidak bergerak sendiri.</item>
+    </plurals>
+    <string name="buyer_budget_channels_off">Membayar lewat kanal tidak ditawarkan. Tiap pembelian diperiksa terhadap batas harian sebelum dikirim: aplikasi ini tidak pernah berbelanja lebih dari yang Anda izinkan.</string>
+    <string name="buyer_choose_header">Pilih paket</string>
+    <string name="buyer_left_after">%1$s sat tersisa sesudahnya</string>
+    <string name="buyer_over_cap">Melebihi batas hari ini: %1$s sat tersisa</string>
+    <string name="buyer_decision_ok">%1$s untuk %2$s, %3$s sat: di bawah batas hari ini</string>
+    <string name="buyer_decision_over_cap">Paket ini berharga %1$d sat dan hari ini tersisa %2$d sat: akan melewati batas, jadi tidak dikirim.</string>
+    <string name="buyer_decision_paused">Exit ini dijeda: tidak menjual apa pun sekarang, jadi tidak ada yang dikirim.</string>
+    <string name="buyer_decision_no_such">Exit ini tidak menjual %1$s.</string>
+    <string name="buyer_buy">Beli</string>
+    <string name="buyer_buy_note">Diperiksa terhadap batas harian sebelum dikirim. Dibayar dari dompet Anda sendiri, tidak pernah dengan sendirinya.</string>
+    <string name="buyer_buying">Mengirim pembelian…</string>
+    <string name="buyer_bought">Terbayar: %1$d sat tiba di exit.</string>
+    <string name="buyer_buy_unknown">Hasilnya tidak diketahui: %1$s. %2$s</string>
+    <string name="buyer_buy_unknown_quarantine">Disimpan dalam karantina: katakan di bawah apakah uangnya terpakai, dan tidak ada yang akan diulang sendiri.</string>
+    <string name="buyer_buy_refused">Exit menolaknya: %1$s</string>
+    <string name="buyer_grant_header">Yang diberikan exit</string>
+    <string name="buyer_grant_line">Paket %1$s: %2$s, %3$s tersisa, sampai %4$s</string>
+    <string name="buyer_grant_line_open">Paket %1$s: %2$s, %3$s tersisa</string>
+    <string name="buyer_grant_you">Telepon ini ada di dalamnya.</string>
+    <string name="buyer_grant_not_you">Telepon ini tidak ada di dalamnya: tambahkan, atau pakai di perangkat lain.</string>
+    <string name="buyer_use_exit">Pakai di telepon ini</string>
+    <!-- Button: puts this phone into the package the exit granted, then makes
+         this exit the phone's route. -->
+    <string name="buyer_join_then_use">Put this phone in, then use it here</string>
+    <!-- Status line: this phone could not be put into the package the exit
+         granted. %1$s: the reason, in English (from the app's network code). -->
+    <string name="buyer_join_failed">This phone could not be put into it: %1$s</string>
+    <string name="buyer_claims_header">Pembelian yang dipegang gerbang</string>
+    <string name="buyer_claim_line">%1$s · %2$s · %3$d sat</string>
+    <string name="buyer_claim_quarantined">%1$s · %2$d sat · tidak diketahui sejak %3$s</string>
+    <string name="buyer_reconcile_spent">Uangnya terpakai</string>
+    <string name="buyer_reconcile_not_spent">Uangnya tidak terpakai</string>
+    <string name="buyer_reconciled_spent">Selesai: %1$s terpakai, dan batas menghitungnya.</string>
+    <string name="buyer_reconciled_not_spent">Selesai: %1$s tidak terpakai, dan sat-nya bebas lagi.</string>
+    <string name="buyer_reconcile_failed">Jawaban Anda tidak bisa diambil: %1$s</string>
+    <string name="buyer_policy_failed">Gerbang tidak bisa ditanya: %1$s</string>
+    <string name="buyer_no_exit">Tidak ada exit yang disebut: kembali dan pilih satu.</string>
+    <string name="buyer_exit_no_terms">Exit tidak menyebut apa yang dijualnya. Tidak ada yang dibeli di sini.</string>
+    <string name="buyer_connect_first">Sambung ke mesh dulu: exit dan gerbang ditanya lewat itu.</string>
+    <string name="buyer_asking_exit">Menanyakan exit…</string>
+    <string name="buyer_exit_not_asked">Exit tidak bisa ditanya: %1$s</string>
+    <string name="buyer_open">Beli dengan TollGate</string>
+</resources>

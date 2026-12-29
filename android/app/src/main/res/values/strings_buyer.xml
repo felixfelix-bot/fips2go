@@ -1,0 +1,112 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Buying from a paid exit through the safety gate (the "Buyer" screen,
+     BuyerActivity). The exit's verified terms are shown before anything is
+     chosen; the gate's day cap, what is left of it and what is in quarantine
+     are shown before the buy; the package the exit granted, and the claims
+     the gate holds, are shown after it. -->
+<resources>
+
+    <!-- Layout: content description of the toolbar's back arrow. -->
+    <string name="buyer_back">Back</string>
+    <string name="buyer_title">Buy at this exit</string>
+    <!-- Section header over the gate's day cap and what is left of it. -->
+    <string name="buyer_budget_header">Where this phone stands today</string>
+    <!-- One line: what is left of the gate's day cap, in sat. %1$s: sat, e.g. "98 500". -->
+    <string name="buyer_budget_left">%1$s sat left today</string>
+    <!-- Under it. %1$s: the cap; %2$s: reserved; %3$s: spent in sat. -->
+    <string name="buyer_budget_detail">Of %1$s sat a day · %2$s reserved · %3$s spent</string>
+    <!-- Under it. %1$d: claims in quarantine, i.e. whose outcome is not known. -->
+    <plurals name="buyer_budget_quarantined">
+        <item quantity="one">%d purchase is waiting for your word on it: no money moves by itself.</item>
+        <item quantity="other">%d purchases are waiting for your word on them: no money moves by itself.</item>
+    </plurals>
+    <!-- One line: the gate's channels (paying through a channel is not offered
+         in this build; the app says so rather than hiding it). -->
+    <string name="buyer_budget_channels_off">Paying through a channel is not offered. Each purchase is checked against the day cap before it is sent: this app never spends more than you allow.</string>
+    <!-- Section header over the package cards. -->
+    <string name="buyer_choose_header">Choose a package</string>
+    <!-- On a package card: what would be left of the day cap if this package were bought. %1$s: sat. -->
+    <string name="buyer_left_after">%1$s sat left after it</string>
+    <!-- On a package card: the package costs more than today's cap leaves. %1$s: sat left. -->
+    <string name="buyer_over_cap">Over today\'s cap: %1$s sat left</string>
+    <!-- A card, tapped: the package the buyer is about to buy, in one line.
+         %1$s: its size, e.g. "1 GB"; %2$s: its term, e.g. "30 days"; %3$s: its price in sat. -->
+    <string name="buyer_decision_ok">%1$s for %2$s, %3$s sat: under today\'s cap</string>
+    <!-- The gate refuses the buy: the package costs more than what is left of
+         today's cap. %1$d: its price; %2$d: sat left. -->
+    <string name="buyer_decision_over_cap">This package costs %1$d sat and %2$d sat is left today: it would go over the cap, so it is not sent.</string>
+    <!-- The exit is paused and sells nothing. -->
+    <string name="buyer_decision_paused">The exit is paused: it sells nothing just now, so nothing is sent.</string>
+    <!-- The exit does not sell that package after all. %1$s: its name. -->
+    <string name="buyer_decision_no_such">The exit does not sell %1$s.</string>
+    <!-- Button: sends the purchase. -->
+    <string name="buyer_buy">Buy it</string>
+    <!-- Under the button: what a purchase does and does not do. -->
+    <string name="buyer_buy_note">Checked against the day cap before it is sent. Paid from your own wallet, never by itself.</string>
+    <!-- Status line while the purchase is sent. -->
+    <string name="buyer_buying">Sending the purchase…</string>
+    <!-- Status line: the purchase was paid. %1$d: sat that arrived at the exit. -->
+    <string name="buyer_bought">Paid: %1$d sat arrived at the exit.</string>
+    <!-- Status line: the outcome is not known, and the claim is in quarantine.
+         %1$s: the reason, in English (from the app's network code). -->
+    <string name="buyer_buy_unknown">The outcome is not known: %1$s. %2$s</string>
+    <!-- The second sentence of buyer_buy_unknown: the claim is kept in
+         quarantine until the buyer says what happened. -->
+    <string name="buyer_buy_unknown_quarantine">It is kept in quarantine: say below whether the money was spent, and nothing will retry by itself.</string>
+    <!-- Status line: the exit refused the purchase. %1$s: the reason, in English. -->
+    <string name="buyer_buy_refused">The exit refused it: %1$s</string>
+    <!-- Section header over what the exit granted, after a purchase. -->
+    <string name="buyer_grant_header">What the exit granted</string>
+    <!-- The grant. %1$s: the package's name; %2$s: its standing, e.g. "live";
+         %3$s: data left, e.g. "750 MB"; %4$s: the date and time it ends. -->
+    <string name="buyer_grant_line">Package %1$s: %2$s, %3$s left, until %4$s</string>
+    <!-- The grant, with no end named. %1$s: the package's name; %2$s: its
+         standing; %3$s: data left. -->
+    <string name="buyer_grant_line_open">Package %1$s: %2$s, %3$s left</string>
+    <!-- The grant: this phone is the one in the package (the exit says so). -->
+    <string name="buyer_grant_you">This phone is in it.</string>
+    <!-- The grant: this phone is not a member of the package the key opened. -->
+    <string name="buyer_grant_not_you">This phone is not in it: put it in, or use it on another device.</string>
+    <!-- Button: puts this phone into the package the exit granted, then makes
+         this exit the phone's route. -->
+    <string name="buyer_join_then_use">Put this phone in, then use it here</string>
+    <!-- Button: makes this exit the phone's route, this phone already being in
+         the package the exit granted. -->
+    <string name="buyer_use_exit">Use it on this phone</string>
+    <!-- Status line: this phone could not be put into the package the exit
+         granted. %1$s: the reason, in English (from the app's network code). -->
+    <string name="buyer_join_failed">This phone could not be put into it: %1$s</string>
+    <!-- Section header over the claims the gate holds. -->
+    <string name="buyer_claims_header">Purchases the gate holds</string>
+    <!-- One claim: its package, its state, and its amount in sat.
+         %1$s: the package's name; %2$s: its state, e.g. "Succeeded"; %3$d: sat. -->
+    <string name="buyer_claim_line">%1$s · %2$s · %3$d sat</string>
+    <!-- One claim in quarantine. %1$s: the package's name; %2$d: its amount in
+         sat; %3$s: the date and time it was last moved. -->
+    <string name="buyer_claim_quarantined">%1$s · %2$d sat · not known since %3$s</string>
+    <!-- Button beside a quarantined claim: the money was spent at the exit. -->
+    <string name="buyer_reconcile_spent">It was spent</string>
+    <!-- Button beside a quarantined claim: the money was not spent. -->
+    <string name="buyer_reconcile_not_spent">It was not spent</string>
+    <!-- Status line: the buyer's word on a quarantined purchase was taken. %1$s: the package's name. -->
+    <string name="buyer_reconciled_spent">Settled: %1$s was spent, and the cap counts it.</string>
+    <!-- Status line: the buyer's word was taken, and the money came back to the cap. %1$s: the package's name. -->
+    <string name="buyer_reconciled_not_spent">Settled: %1$s was not spent, and its sat is free again.</string>
+    <!-- Status line: the buyer's word could not be taken. %1$s: the reason, in English. -->
+    <string name="buyer_reconcile_failed">Your word could not be taken: %1$s</string>
+    <!-- Status line: the gate could not be asked for the day's cap. %1$s: the reason, in English. -->
+    <string name="buyer_policy_failed">The gate could not be asked: %1$s</string>
+    <!-- Status line: no exit was given to this screen. -->
+    <string name="buyer_no_exit">No exit was named: go back and pick one.</string>
+    <!-- Status line: the exit is not for sale (nothing to buy at it). -->
+    <string name="buyer_exit_no_terms">The exit says nothing it sells. Nothing is bought here.</string>
+    <!-- Status line: the mesh is not connected, so the exit cannot be asked. -->
+    <string name="buyer_connect_first">Connect to the mesh first: the exit and the gate are asked over it.</string>
+    <!-- Status line while the exit's terms are asked for. -->
+    <string name="buyer_asking_exit">Asking the exit…</string>
+    <!-- %1$s: the reason, in English (from the app's network code). -->
+    <string name="buyer_exit_not_asked">The exit could not be asked: %1$s</string>
+    <!-- Button on the exits screen: opens the TollGate buyer screen for the
+         selected exit. TollGate is the gate's name: keep it as it is. -->
+    <string name="buyer_open">Buy with TollGate</string>
+</resources>

@@ -1,0 +1,5 @@
+    exit::tests::fips_carries_ipv4_in_ipv6_between_nodes
+
+test result: FAILED. 403 passed; 1 failed; 22 ignored; 0 measured; 0 filtered out; finished in 77.76s
+
+error: test failed, to rerun pass `--lib`

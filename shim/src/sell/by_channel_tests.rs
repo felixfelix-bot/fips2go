@@ -10,6 +10,7 @@ use super::tests::{NPUB, within};
 use super::*;
 use crate::channel::Payer;
 use crate::shop::{Answer, Failed, Kept, Shop};
+use crate::tollgate::{MintPolicy, Protocol, TollgatePolicy};
 
 struct Sold {
     dir: PathBuf,
@@ -117,6 +118,12 @@ impl Sold {
             pace: Duration::from_millis(100),
             exit: None,
             certificates: &|_| (Vec::new(), 0, 0),
+            policy: std::cell::RefCell::new(TollgatePolicy::new(
+                Protocol::Fips,
+                NPUB,
+                MintPolicy::Any,
+                100_000,
+            )),
         };
         let journal = fips_exit_pay::kept::Kept::at(Some(&self.dir.join("channels").display().to_string()), &|_| None);
         what(&Payer { shop: &shop, journal })

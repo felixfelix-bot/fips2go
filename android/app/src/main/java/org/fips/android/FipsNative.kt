@@ -125,9 +125,12 @@ object FipsNative {
      * [port], keeping orders and package keys in [dir] (the app's own files).
      * Actions: `terms`; `buy` `{package, method: cashu|bolt11|onchain, token?,
      * add?, sat, bytes, days}` (as shown) or `{..., again: true}` (a token sent again); `order` `{order, waited?}`; `new_key` `{order}`; `package`;
-     * `members` `{add?, remove?}`; `join`; `leave`; `key`. Returns the
-     * action's JSON, or `{"error": "...", "waiting": <bool>}`. Blocking (each
-     * request up to [timeoutMs]) — call off the main thread.
+     * `members` `{add?, remove?}`; `join`; `leave`; `key`; `policy` (the gate's
+     * day cap, what is left of it, and every claim held); `reconcile`
+     * `{claim, succeeded}` (the buyer's word on a purchase whose outcome was
+     * not known). Returns the action's JSON, or `{"error": "...", "waiting":
+     * <bool>}`. Blocking (each request up to [timeoutMs]) — call off the main
+     * thread.
      */
     external fun shop(
         action: String, npub: String, port: Int, paramsJson: String, dir: String, timeoutMs: Int,
