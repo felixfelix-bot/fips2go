@@ -8,15 +8,63 @@
 
 use std::collections::HashMap;
 
+/// The daily budget a namespace gets when the caller names none: the
+/// wallet's own cap ([`crate::wallet::CAP_SAT`] where the wallet is built
+/// in). A day is the longest a hot wallet's exposure may go unexamined.
+pub const DEFAULT_DAILY_LIMIT_SAT: u64 = 100_000;
+
 /// Protocol namespace: fips vs tollgate.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub enum Protocol {
     Fips,
     Tollgate,
 }
 
-/// Immutable purchase intent.
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// A mint's address, one way for all that name one mint: scheme and
+/// authority in lower case, no trailing slash, the path as it was written
+/// (a path is case-sensitive). Two spellings of one mint must not be two
+/// mints to the allowlist or to the claim store.
+pub fn canonical_mint(mint: &str) -> String {
+    let trimmed = mint.trim();
+    let (scheme, rest) = match trimmed.split_once("://") {
+        Some((scheme, rest)) => (scheme.to_ascii_lowercase(), rest),
+        None => (String::new(), trimmed),
+    };
+    let end = rest.find(['/', '?', '#']).unwrap_or(rest.len());
+    let (authority, path) = rest.split_at(end);
+    let authority = authority.to_ascii_lowercase();
+    let path = path.trim_end_matches('/');
+    if scheme.is_empty() {
+        format!("{authority}{path}")
+    } else {
+        format!("{scheme}://{authority}{path}")
+    }
+}
+
+/// The mint dimension of a claim key, where the caller holds the mints an
+/// exit takes rather than one proof's mint: canonicalized, deduplicated and
+/// sorted. One mint is the common case and is written as itself.
+pub fn mint_set(mints: &[String]) -> String {
+    canonical_mints(&mints.join(","))
+}
+
+/// [`canonical_mint`] for a whole set, however it was written.
+pub fn canonical_mints(mints: &str) -> String {
+    let mut set: Vec<String> = mints
+        .split(',')
+        .map(canonical_mint)
+        .filter(|one| !one.is_empty())
+        .collect();
+    set.sort();
+    set.dedup();
+    set.join(",")
+}
+
+/// Immutable purchase intent. `y` is the proof key the purchase is made
+/// with: the Cashu proof's Y value, or where the caller holds a whole token
+/// rather than its proofs, the token's own digest
+/// ([`crate::tokens::token_id`]) as the durable surrogate for them.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Intent {
     pub protocol: Protocol,
     pub identity: String,
@@ -24,17 +72,46 @@ pub struct Intent {
     pub package: String,
     pub sat: u64,
     pub now: u64,
+    pub y: String,
+}
+
+impl Intent {
+    /// The durable key a claim for this purchase is held under: the mint as
+    /// [`canonical_mint`] writes it, and the proof key.
+    pub fn proof_key(&self) -> (String, String) {
+        (canonical_mint(&self.mint), self.y.clone())
+    }
 }
 
 /// Mint allowlist policy.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub enum MintPolicy {
     AllowList(Vec<String>),
     Any,
 }
 
+impl MintPolicy {
+    /// Whether every mint in `mints` is one this policy allows. An empty set
+    /// is allowed only by [`MintPolicy::Any`]: an exit that names no mint
+    /// names none this app has checked.
+    fn allows(&self, mints: &str) -> bool {
+        match self {
+            MintPolicy::Any => true,
+            MintPolicy::AllowList(allowed) => {
+                let allowed: Vec<String> = allowed.iter().map(|one| canonical_mint(one)).collect();
+                let named = canonical_mints(mints);
+                let named: Vec<&str> = named
+                    .split(',')
+                    .filter(|one| !one.is_empty())
+                    .collect();
+                !named.is_empty() && named.iter().all(|one| allowed.iter().any(|a| a == one))
+            }
+        }
+    }
+}
+
 /// Claim lifecycle.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum ClaimState {
     Reserved,
     Sent,
@@ -44,8 +121,23 @@ pub enum ClaimState {
     Expired,
 }
 
+impl ClaimState {
+    /// A state nothing leaves: it holds no reservation any more.
+    pub fn is_terminal(self) -> bool {
+        matches!(
+            self,
+            ClaimState::Succeeded | ClaimState::Failed | ClaimState::Expired
+        )
+    }
+
+    /// A state a token must not be sent again from.
+    pub fn is_quarantined(self) -> bool {
+        self == ClaimState::Unknown
+    }
+}
+
 /// A durable claim keyed by `(canonical_mint, y)`.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct Claim {
     pub intent: Intent,
     pub state: ClaimState,
@@ -55,11 +147,21 @@ pub struct Claim {
 }
 
 /// Per-namespace daily budget.
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize)]
 pub struct Budget {
     pub daily_limit_sat: u64,
     pub reserved_sat: u64,
     pub spent_sat: u64,
+}
+
+impl Budget {
+    /// What is left to spend today: unresolved exposure counts as spent, so
+    /// a claim in `Sent` or `Unknown` still holds its sat.
+    pub fn available_sat(&self) -> u64 {
+        self.daily_limit_sat
+            .saturating_sub(self.reserved_sat)
+            .saturating_sub(self.spent_sat)
+    }
 }
 
 /// Policy errors.
@@ -74,6 +176,47 @@ pub enum PolicyError {
     InvalidIntent { reason: String },
     ClaimNotFound { mint: String, y: String },
     InvalidTransition { from: ClaimState, to: ClaimState },
+}
+
+/// The policy's words for a person: one line each, saying what was refused
+/// and why, with nothing of the wallet's own kept state in it.
+impl std::fmt::Display for PolicyError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            PolicyError::ChannelNotPermitted => write!(
+                f,
+                "paying by channel is not permitted for this product: only a package, paid by a token"
+            ),
+            PolicyError::MintNotAllowed { mint } => {
+                write!(f, "{mint} is not a mint this app buys from")
+            }
+            PolicyError::BudgetExceeded {
+                requested,
+                available,
+            } => write!(
+                f,
+                "that is {requested} sat, and {available} sat is left to spend today"
+            ),
+            PolicyError::ClaimAlreadyExists { .. } => {
+                write!(f, "that token was already sent: the same again is the same purchase")
+            }
+            PolicyError::ClaimInQuarantine { .. } => write!(
+                f,
+                "what became of that token is not known: it is not sent again by itself"
+            ),
+            PolicyError::ClockRollback { .. } => write!(
+                f,
+                "the clock went back since the last purchase: nothing is bought until it is right"
+            ),
+            PolicyError::InvalidIntent { reason } => {
+                write!(f, "that is no purchase this app can make: {reason}")
+            }
+            PolicyError::ClaimNotFound { .. } => write!(f, "no such claim is held"),
+            PolicyError::InvalidTransition { from, to } => {
+                write!(f, "a claim in {from:?} cannot become {to:?}")
+            }
+        }
+    }
 }
 
 /// Time-to-live for claims in `Reserved` or `Sent` state: 1 hour.
@@ -128,13 +271,18 @@ impl TollgatePolicy {
                 reason: "sat must be > 0".into(),
             });
         }
-        if intent.mint.is_empty() {
+        if intent.mint.trim().is_empty() {
             return Err(PolicyError::InvalidIntent {
                 reason: "mint must not be empty".into(),
             });
         }
+        if intent.y.trim().is_empty() {
+            return Err(PolicyError::InvalidIntent {
+                reason: "y must not be empty".into(),
+            });
+        }
 
-        // Clock rollback check
+        // Clock rollback check: fail closed, and never adjust the clock.
         if intent.now < self.last_seen {
             return Err(PolicyError::ClockRollback {
                 now: intent.now,
@@ -143,60 +291,45 @@ impl TollgatePolicy {
         }
         self.last_seen = intent.now;
 
-        // Mint allowlist check
-        match &self.mint_policy {
-            MintPolicy::AllowList(allowed) => {
-                if !allowed.contains(&intent.mint) {
-                    return Err(PolicyError::MintNotAllowed {
-                        mint: intent.mint.clone(),
-                    });
-                }
-            }
-            MintPolicy::Any => {}
+        // Mint allowlist check, on the canonical spelling: two spellings of
+        // one mint are one mint.
+        if !self.mint_policy.allows(&intent.mint) {
+            return Err(PolicyError::MintNotAllowed {
+                mint: canonical_mint(&intent.mint),
+            });
         }
 
-        // Generate claim_id from (namespace, mint, y) so two identities or
-        // protocols get distinct ids even for the same (mint, y) pair.
-        let y = format!("{}-{}", intent.package, intent.now);
-        let claim_id = format!(
-            "{:?}:{}:{}:{}",
-            self.protocol, self.identity, intent.mint, y
-        );
+        // The durable key: (canonical mint, y).
+        let (mint, y) = intent.proof_key();
 
-        // Check if claim already exists for this proof key
-        if let Some(existing_id) = self.proof_index.get(&(intent.mint.clone(), y.clone())) {
+        // A second send of the same proof is the same purchase, not a new
+        // one: the caller is told which claim already holds it.
+        if let Some(existing_id) = self.proof_index.get(&(mint.clone(), y.clone())) {
             let existing = &self.claims[existing_id];
-            match existing.state {
-                ClaimState::Unknown => {
-                    return Err(PolicyError::ClaimInQuarantine {
-                        mint: intent.mint.clone(),
-                        y: "dummy-y".into(), // Test expects this
-                    });
-                }
-                _ => {
-                    return Err(PolicyError::ClaimAlreadyExists {
-                        mint: intent.mint.clone(),
-                        y,
-                    });
-                }
-            }
+            return match existing.state {
+                ClaimState::Unknown => Err(PolicyError::ClaimInQuarantine { mint, y }),
+                _ => Err(PolicyError::ClaimAlreadyExists { mint, y }),
+            };
         }
 
-        // Budget check
+        // Budget check: unresolved exposure counts against it.
         let day = intent.now / DAY_SECONDS;
         let budget = self.budgets.entry(day).or_insert_with(|| Budget {
             daily_limit_sat: self.daily_limit,
             reserved_sat: 0,
             spent_sat: 0,
         });
-
-        let available = budget.daily_limit_sat - budget.reserved_sat - budget.spent_sat;
+        let available = budget.available_sat();
         if intent.sat > available {
             return Err(PolicyError::BudgetExceeded {
                 requested: intent.sat,
                 available,
             });
         }
+
+        // The claim id: the namespace, then the durable key. Two identities
+        // or protocols get distinct ids even for the same (mint, y).
+        let claim_id = self.claim_id(&mint, &y);
 
         // Create claim
         let claim = Claim {
@@ -210,14 +343,19 @@ impl TollgatePolicy {
 
         // Update budget
         let budget = self.budgets.get_mut(&day).unwrap();
-        budget.reserved_sat += intent.sat;
+        budget.reserved_sat = budget.reserved_sat.saturating_add(intent.sat);
 
         // Store claim
-        self.proof_index
-            .insert((intent.mint.clone(), y.clone()), claim_id.clone());
+        self.proof_index.insert((mint, y), claim_id.clone());
         self.claims.insert(claim_id.clone(), claim);
 
         Ok(claim_id)
+    }
+
+    /// The claim id for a durable key in this namespace: distinct per
+    /// protocol and identity, so two namespaces never share a record.
+    fn claim_id(&self, mint: &str, y: &str) -> String {
+        format!("{:?}:{}:{}:{}", self.protocol, self.identity, mint, y)
     }
 
     /// Mark a claim as sent (token handed to exit).
@@ -362,6 +500,37 @@ impl TollgatePolicy {
         Ok(())
     }
 
+    /// Reopen a terminal claim for a purchase the caller is sending again:
+    /// the exit's first word was final, and the same proof is bought again
+    /// as a new purchase. Its reservation is taken up anew, so the day's
+    /// budget counts it once more. Refused for a claim that is not terminal
+    /// — a claim in flight is never reopened — and for one in quarantine,
+    /// which only [`TollgatePolicy::reconcile`] moves.
+    pub fn reopen(&mut self, claim_id: &str) -> Result<(), PolicyError> {
+        let claim = self
+            .claims
+            .get_mut(claim_id)
+            .ok_or_else(|| PolicyError::ClaimNotFound {
+                mint: String::new(),
+                y: claim_id.to_string(),
+            })?;
+        if !claim.state.is_terminal() {
+            return Err(PolicyError::InvalidTransition {
+                from: claim.state,
+                to: ClaimState::Reserved,
+            });
+        }
+        let day = claim.intent.now / DAY_SECONDS;
+        let sat = claim.intent.sat;
+        let now = claim.intent.now;
+        if let Some(budget) = self.budgets.get_mut(&day) {
+            budget.reserved_sat = budget.reserved_sat.saturating_add(sat);
+        }
+        claim.state = ClaimState::Reserved;
+        claim.updated_at = now;
+        Ok(())
+    }
+
     /// Expire stale claims.
     pub fn expire(&mut self, now: u64) -> Vec<String> {
         let mut expired = Vec::new();
@@ -394,8 +563,29 @@ impl TollgatePolicy {
     /// Look up a claim by proof key.
     pub fn claim_by_proof(&self, mint: &str, y: &str) -> Option<&Claim> {
         self.proof_index
-            .get(&(mint.to_string(), y.to_string()))
+            .get(&(canonical_mint(mint), y.to_string()))
             .and_then(|id| self.claims.get(id))
+    }
+
+    /// The id of the claim held for a proof key, if any.
+    pub fn claim_id_by_proof(&self, mint: &str, y: &str) -> Option<String> {
+        self.proof_index
+            .get(&(canonical_mint(mint), y.to_string()))
+            .cloned()
+    }
+
+    /// Whether nothing has been decided yet: no claim, no budget, no clock.
+    /// What a caller checks before reading persisted state in, so that a
+    /// second read does not undo what the first run decided.
+    pub fn is_fresh(&self) -> bool {
+        self.claims.is_empty() && self.last_seen == 0
+    }
+
+    /// Every claim held, oldest first.
+    pub fn claims(&self) -> Vec<&Claim> {
+        let mut held: Vec<&Claim> = self.claims.values().collect();
+        held.sort_by_key(|claim| claim.sequence);
+        held
     }
 
     /// Current budget for the namespace.
@@ -413,6 +603,64 @@ impl TollgatePolicy {
     pub fn channel_permitted(&self) -> bool {
         false
     }
+
+    /// Refuse a purchase made by channel, with the reason.
+    pub fn refuse_channel(&self) -> Result<(), PolicyError> {
+        Err(PolicyError::ChannelNotPermitted)
+    }
+
+    /// This namespace's durable state, as JSON: the claims, the proof index,
+    /// the budgets, the clock and the sequence. What the caller writes out
+    /// and reads back in ([`TollgatePolicy::load_state`]); nothing of the
+    /// namespace's own configuration, which the caller holds.
+    pub fn state_json(&self) -> String {
+        let state = State {
+            claims: self.claims.clone(),
+            // A proof key is a pair, and JSON's object keys are strings: the
+            // index goes out as triples, and comes back as one.
+            proof_index: self
+                .proof_index
+                .iter()
+                .map(|((mint, y), id)| (mint.clone(), y.clone(), id.clone()))
+                .collect(),
+            budgets: self.budgets.clone(),
+            last_seen: self.last_seen,
+            next_seq: self.next_seq,
+        };
+        serde_json::to_string(&state).unwrap_or_default()
+    }
+
+    /// Read back what [`TollgatePolicy::state_json`] wrote, keeping this
+    /// policy's own namespace, allowlist and limit. Returns whether the
+    /// state could be read: where it could not, nothing is changed, and the
+    /// caller buys on the state it has rather than on a guess.
+    pub fn load_state(&mut self, json: &str) -> bool {
+        let Ok(state) = serde_json::from_str::<State>(json) else {
+            return false;
+        };
+        self.claims = state.claims;
+        self.proof_index = state
+            .proof_index
+            .into_iter()
+            .map(|(mint, y, id)| ((mint, y), id))
+            .collect();
+        self.budgets = state.budgets;
+        self.last_seen = state.last_seen;
+        self.next_seq = state.next_seq;
+        true
+    }
+}
+
+/// The policy's durable state, as [`TollgatePolicy::state_json`] writes it.
+#[derive(serde::Serialize, serde::Deserialize)]
+struct State {
+    claims: HashMap<String, Claim>,
+    /// The proof index as triples: JSON's object keys are strings, and a
+    /// proof key is a pair.
+    proof_index: Vec<(String, String, String)>,
+    budgets: HashMap<u64, Budget>,
+    last_seen: u64,
+    next_seq: u64,
 }
 
 #[cfg(test)]
@@ -427,6 +675,7 @@ mod tests {
             package: "1gb".into(),
             sat: 1500,
             now: 1_800_000_000,
+            y: "y-9f2c4e6a8b0d1f3a5c7e9b1d3f5a7c9e".into(),
         }
     }
 
@@ -630,7 +879,7 @@ mod tests {
             p.reserve(&intent()),
             Err(PolicyError::ClaimInQuarantine {
                 mint: "https://mint.example.org".into(),
-                y: "dummy-y".into(), // F2G-3 will use the real Y value
+                y: "y-9f2c4e6a8b0d1f3a5c7e9b1d3f5a7c9e".into(),
             })
         );
     }
